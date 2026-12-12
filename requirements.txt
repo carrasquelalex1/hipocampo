@@ -1,5 +1,5 @@
 psycopg2-binary>=2.9
-pgvector>=0.4
+pgvector>=0.5.1
 numpy>=1.26
 python-dotenv>=1.0
 lxml>=5.0
