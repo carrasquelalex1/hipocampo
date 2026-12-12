@@ -5,5 +5,5 @@ python-dotenv>=1.0
 lxml>=5.0
 mcp>=1.0.0,<2.0.0
 openai>=2.0
-uvicorn>=0.30
+uvicorn>=0.56.0
 tenacity>=8.0
