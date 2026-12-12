@@ -6,3 +6,13 @@ venv/
 *.egg-info
 dist/
 scripts/hipocampo_hybrid_config.json
+
+# Respaldos y material sensible: nunca versionar
+*.bak
+*.bak_*
+*.dump
+*.dump.gz
+*.pem
+*.key
+*.p12
+*.jks
