@@ -233,29 +233,34 @@ def hash_file(content_hash: str, mtime: float) -> str:
 def index_project(project_path: str, force: bool = False) -> dict:
     """Index all code files in project_path into memoria_vectorial."""
 
-    stats = {"scanned": 0, "indexed": 0, "skipped": 0, "errors": 0, "chunks": 0}
+    stats = {"scanned": 0, "indexed": 0, "skipped": 0, "errors": 0, "chunks": 0, "reused": 0}
     files = walk_project(project_path)
     stats["scanned"] = len(files)
 
     conn = get_conn()
     cur = conn.cursor()
 
-    # Get existing index markers for this project
+    # Get existing index markers for this project.
+    # FIX 2026-12-12: antes se guardaba UNA sola fila por rel_path (la última);
+    # al re-indexar un archivo con N chunks se borraba 1 y los N-1 restantes
+    # quedaban como duplicados en cada corrida (1.353 filas sobrantes medidas).
+    # Ahora se conservan TODAS las filas del archivo, con su hash de contenido.
     cur.execute(
         """SELECT id, contenido, metadatos::text FROM memoria_vectorial
            WHERE metadatos->>'source' = 'code_index'
            AND metadatos->>'project_path' = %s""",
         (os.path.abspath(project_path),),
     )
-    existing = {}
+    existing: dict[str, list[dict]] = {}
     for row in cur.fetchall():
         meta = json.loads(row[2])
-        file_hash = meta.get("file_hash", "")
-        existing[meta.get("rel_path", "")] = {
-            "id": row[0],
-            "file_hash": file_hash,
-            "meta": meta,
-        }
+        existing.setdefault(meta.get("rel_path", ""), []).append(
+            {
+                "id": row[0],
+                "content_hash": meta.get("content_hash") or hashlib.md5((row[1] or "").encode()).hexdigest(),
+                "meta": meta,
+            }
+        )
 
     project_key = os.path.basename(os.path.abspath(project_path))
     now_iso = datetime.now().isoformat()
@@ -264,38 +269,64 @@ def index_project(project_path: str, force: bool = False) -> dict:
         rel_path = file_info["rel_path"]
         fpath = file_info["path"]
 
-        # Check mtime-based skip
         file_content_hash = hashlib.md5(f"{file_info['size']}|{file_info['mtime']}".encode()).hexdigest()
-        existing_entry = existing.get(rel_path)
-        if existing_entry and existing_entry["file_hash"] == file_content_hash and not force:
+        existing_rows = existing.get(rel_path, [])
+        sin_cambios = bool(existing_rows) and all(
+            r["meta"].get("file_hash") == file_content_hash for r in existing_rows
+        )
+        if sin_cambios and not force:
             stats["skipped"] += 1
+            existing.pop(rel_path, None)
             continue
 
-        # Delete old chunks for this file
-        if existing_entry:
-            cur.execute(
-                "DELETE FROM memoria_vectorial WHERE id = %s",
-                (existing_entry["id"],),
-            )
-            # Remove from existing dict to track deletions
-            existing.pop(rel_path, None)
-
-        # Chunk and index
         chunks = chunk_file(fpath, file_info["language"])
         if not chunks:
             continue
 
+        # hash → chunk: un bloque repetido dentro del archivo se indexa una vez.
+        por_hash: dict[str, dict] = {}
         for chunk in chunks:
             if "error" in chunk:
                 stats["errors"] += 1
                 continue
+            por_hash.setdefault(chunk["hash"], chunk)
+        if not por_hash:
+            # Error de lectura o archivo sin contenido: no borrar lo existente.
+            continue
 
-            content = chunk["content"]
-            emb = get_embedding(content[:2000])
-            if not emb:
-                stats["errors"] += 1
+        existentes_por_hash = {r["content_hash"]: r for r in existing_rows}
+        reutilizados = 0
+
+        # 1) Contenido sin cambios: refrescar metadatos, SIN re-embedding.
+        for h, row in existentes_por_hash.items():
+            chunk = por_hash.get(h)
+            if not chunk:
                 continue
+            meta = dict(row["meta"])
+            meta.update(
+                {
+                    "file_hash": file_content_hash,
+                    "content_hash": h,
+                    "line_start": chunk["line_start"],
+                    "line_end": chunk["line_end"],
+                    "chunk_type": chunk["chunk_type"],
+                    "date": str(datetime.now().date()),
+                    "status": "active",
+                }
+            )
+            meta.pop("obsoleted_at", None)
+            cur.execute(
+                "UPDATE memoria_vectorial SET metadatos = %s WHERE id = %s",
+                (json.dumps(meta), row["id"]),
+            )
+            reutilizados += 1
 
+        # 2) Chunks nuevos al final (si el embedding falla, queda WARM y el
+        # barredor lo repara; no se pierde el contenido).
+        nuevos = 0
+        for h, chunk in por_hash.items():
+            if h in existentes_por_hash:
+                continue
             metadatos = json.dumps(
                 {
                     "source": "code_index",
@@ -305,6 +336,7 @@ def index_project(project_path: str, force: bool = False) -> dict:
                     "rel_path": rel_path,
                     "language": file_info["language"],
                     "file_hash": file_content_hash,
+                    "content_hash": h,
                     "line_start": chunk["line_start"],
                     "line_end": chunk["line_end"],
                     "chunk_type": chunk["chunk_type"],
@@ -312,26 +344,39 @@ def index_project(project_path: str, force: bool = False) -> dict:
                     "nivel": "semantica",
                 }
             )
-
+            emb = get_embedding(chunk["content"][:2000])
+            if emb is not None:
+                emb = list(emb)
+            else:
+                stats["errors"] += 1
             cur.execute(
                 """INSERT INTO memoria_vectorial (contenido, metadatos, embedding)
                    VALUES (%s, %s, %s::vector(1024))""",
-                (content, metadatos, emb),
+                (chunk["content"], metadatos, emb),
             )
-            stats["chunks"] += 1
+            nuevos += 1
 
+        # 3) Chunks que ya no existen en el archivo: borrar (hijos por CASCADE).
+        obsoletos = [r["id"] for h, r in existentes_por_hash.items() if h not in por_hash]
+        if obsoletos:
+            cur.execute("DELETE FROM memoria_vectorial WHERE id = ANY(%s)", (obsoletos,))
+
+        stats["chunks"] += nuevos
+        stats["reused"] += reutilizados
         stats["indexed"] += 1
+        existing.pop(rel_path, None)
 
-    # Mark files that no longer exist
-    for rel_path, entry in existing.items():
-        if entry["meta"].get("source") == "code_index":
-            meta = entry["meta"].copy()
-            meta["obsoleted_at"] = now_iso
-            meta["status"] = "obsolete"
-            cur.execute(
-                "UPDATE memoria_vectorial SET metadatos = %s WHERE id = %s",
-                (json.dumps(meta), entry["id"]),
-            )
+    # Mark files that no longer exist (todas sus filas, no solo una)
+    for _rel_path, rows in existing.items():
+        for row in rows:
+            meta = row["meta"].copy()
+            if meta.get("source") == "code_index":
+                meta["obsoleted_at"] = now_iso
+                meta["status"] = "obsolete"
+                cur.execute(
+                    "UPDATE memoria_vectorial SET metadatos = %s WHERE id = %s",
+                    (json.dumps(meta), row["id"]),
+                )
 
     conn.commit()
     cur.close()
@@ -346,6 +391,7 @@ def format_stats(stats: dict, project_path: str) -> str:
         f"   Archivos escaneados: {stats['scanned']}\n"
         f"   Archivos indexados: {stats['indexed']}\n"
         f"   Chunks creados: {stats['chunks']}\n"
+        f"   Chunks reutilizados (sin re-embedding): {stats.get('reused', 0)}\n"
         f"   Saltados (sin cambios): {stats['skipped']}\n"
         f"   Errores: {stats['errors']}"
     )

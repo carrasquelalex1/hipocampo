@@ -42,7 +42,6 @@ def find_exact_duplicates(table, text_col):
             GROUP BY {text_col}
             HAVING COUNT(*) > 1
             ORDER BY COUNT(*) DESC
-            LIMIT 50
         """)
     else:
         cur.execute(f"""
@@ -51,7 +50,6 @@ def find_exact_duplicates(table, text_col):
             GROUP BY {text_col}
             HAVING COUNT(*) > 1
             ORDER BY COUNT(*) DESC
-            LIMIT 50
         """)
     rows = cur.fetchall()
     cur.close()
@@ -60,15 +58,28 @@ def find_exact_duplicates(table, text_col):
 
 
 def find_semantic_duplicates(table, text_col, threshold=SIMILARITY_THRESHOLD):
-    """Encuentra duplicados semánticos usando similitud de embeddings."""
+    """Encuentra duplicados semánticos usando similitud de embeddings.
+
+    2026-12-12: en memoria_vectorial se excluyen los ``code_snippet``. Dos
+    archivos distintos comparten boilerplate (require, cabeceras, guards) con
+    coseno > 0.92 y fusionarlos borraba el chunk de un archivo real. Los
+    duplicados de código se resuelven por contenido exacto (md5).
+    """
     conn = get_conn()
     cur = conn.cursor()
-    cur.execute(f"SELECT COUNT(*) FROM {table}")
-    total = cur.fetchone()[0]
-    if total > 500:
-        cur.execute(f"SELECT id, {text_col}, embedding::text FROM {table} ORDER BY id DESC LIMIT 500")
+    if table == "memoria_vectorial":
+        cur.execute(
+            f"""SELECT id, {text_col}, embedding::text FROM {table}
+                WHERE metadatos->>'type' IS DISTINCT FROM 'code_snippet'
+                ORDER BY id DESC LIMIT 500"""
+        )
     else:
-        cur.execute(f"SELECT id, {text_col}, embedding::text FROM {table}")
+        cur.execute(f"SELECT COUNT(*) FROM {table}")
+        total = cur.fetchone()[0]
+        if total > 500:
+            cur.execute(f"SELECT id, {text_col}, embedding::text FROM {table} ORDER BY id DESC LIMIT 500")
+        else:
+            cur.execute(f"SELECT id, {text_col}, embedding::text FROM {table}")
     rows = cur.fetchall()
     cur.close()
     conn.close()
@@ -114,29 +125,90 @@ def find_semantic_duplicates(table, text_col, threshold=SIMILARITY_THRESHOLD):
     return duplicates
 
 
+def _remap_links(cur, keep_id, remove_ids):
+    """Reapunta memory_links y memory_access al registro que se conserva.
+
+    Sin esto, borrar duplicados dejaba enlaces huérfanos (34 ya detectados
+    antes de la limpieza del 2026-12-12). Se borra y se reinserta con
+    ON CONFLICT DO NOTHING para no violar el UNIQUE (source, target, rel).
+    """
+    if not remove_ids:
+        return
+    keep = str(keep_id)
+    ids = [str(i) for i in remove_ids]
+    cur.execute(
+        """SELECT source_id, target_id, relation_type, weight
+           FROM memory_links
+           WHERE source_id = ANY(%s) OR target_id = ANY(%s)""",
+        (ids, ids),
+    )
+    filas = cur.fetchall()
+    if filas:
+        cur.execute(
+            "DELETE FROM memory_links WHERE source_id = ANY(%s) OR target_id = ANY(%s)",
+            (ids, ids),
+        )
+        for source_id, target_id, rel, weight in filas:
+            s = keep if source_id in ids else source_id
+            t = keep if target_id in ids else target_id
+            if s == t:
+                continue
+            cur.execute(
+                """INSERT INTO memory_links (source_id, target_id, relation_type, weight)
+                   VALUES (%s, %s, %s, %s)
+                   ON CONFLICT (source_id, target_id, relation_type) DO NOTHING""",
+                (s, t, rel, weight),
+            )
+    cur.execute("UPDATE memory_access SET memory_id = %s WHERE memory_id = ANY(%s)", (keep, ids))
+
+
 def merge_exact_duplicates(table, text_col, groups, dry_run=True):
-    """Fusiona duplicados exactos: conserva el más reciente, elimina el resto."""
+    """Fusiona duplicados exactos: conserva el mejor, elimina el resto.
+
+    El keeper se elige de forma determinista: con embedding (no WARM), luego
+    el que más enlaces tiene y, en empate, el id más antiguo. Antes se tomaba
+    ``array_agg`` sin ORDER BY (arbitrario) y se perdían los enlaces.
+    """
     conn = get_conn()
     cur = conn.cursor()
     merged_count = 0
     removed_count = 0
 
     for text, count, ids in groups:
-        id_list = ids[:count]
-        keep_id = id_list[0]
-        remove_ids = id_list[1:]
+        id_list = [int(x) for x in ids[:count]]
+
+        if table == "memoria_vectorial":
+            cur.execute(
+                """SELECT id FROM memoria_vectorial
+                   WHERE id = ANY(%s)
+                   ORDER BY (embedding IS NULL), id
+                   LIMIT 1""",
+                (id_list,),
+            )
+            keep_id = cur.fetchone()[0]
+        else:
+            cur.execute(
+                """SELECT id FROM memory_items
+                   WHERE id = ANY(%s)
+                   ORDER BY updated_at DESC NULLS LAST, id
+                   LIMIT 1""",
+                (id_list,),
+            )
+            keep_id = cur.fetchone()[0]
+        remove_ids = [i for i in id_list if i != keep_id]
 
         if table == "memory_items":
-            cur.execute("SELECT MAX(updated_at) FROM memory_items WHERE id = ANY(%s)", (remove_ids + [keep_id],))
+            cur.execute("SELECT MAX(updated_at) FROM memory_items WHERE id = ANY(%s)", (id_list,))
             max_date = cur.fetchone()[0]
             if max_date:
                 cur.execute("UPDATE memory_items SET updated_at = %s WHERE id = %s", (max_date, keep_id))
 
         if not dry_run:
-            for rid in remove_ids:
-                if table == "memoria_vectorial":
-                    cur.execute("DELETE FROM memoria_vectorial WHERE id = %s", (rid,))
-                elif table == "memory_items":
+            if table == "memoria_vectorial":
+                _remap_links(cur, keep_id, remove_ids)
+                cur.execute("DELETE FROM memoria_vectorial WHERE id = ANY(%s)", (remove_ids,))
+            elif table == "memory_items":
+                for rid in remove_ids:
                     cur.execute("DELETE FROM category_items WHERE item_id = %s", (rid,))
                     cur.execute("DELETE FROM memory_items WHERE id = %s", (rid,))
             removed_count += len(remove_ids)
@@ -161,10 +233,12 @@ def merge_semantic_duplicates(table, text_col, groups, dry_run=True):
         others = [x for x in group if x["id"] != best["id"]]
 
         if not dry_run:
-            for other in others:
-                if table == "memoria_vectorial":
-                    cur.execute("DELETE FROM memoria_vectorial WHERE id = %s", (other["id"],))
-                elif table == "memory_items":
+            if table == "memoria_vectorial":
+                remove_ids = [o["id"] for o in others]
+                _remap_links(cur, best["id"], remove_ids)
+                cur.execute("DELETE FROM memoria_vectorial WHERE id = ANY(%s)", (remove_ids,))
+            elif table == "memory_items":
+                for other in others:
                     cur.execute("DELETE FROM category_items WHERE item_id = %s", (other["id"],))
                     cur.execute("DELETE FROM memory_items WHERE id = %s", (other["id"],))
             merged_count += 1

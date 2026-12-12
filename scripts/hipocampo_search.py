@@ -1275,12 +1275,32 @@ def load_diversity_config():
         return {"enabled": True, "lambda": 0.7}
 
 
-def _time_decay(dias, lmbda=None):
-    if lmbda is None:
-        lmbda = _cargar_time_decay_lambda()
+def _time_decay(dias, lmbda=None, nivel=None, tipo=None):
+    """Decaimiento por edad, consciente del tipo de memoria (2026-12-12).
+
+    Antes todo caía a un piso de 0.2: una decisión de octubre perdía 80% solo
+    por ser vieja y el código recién indexado la enterraba. El conocimiento
+    estable (automática/semántica) envejece mucho más lento que el detalle
+    episódico, y un fragmento de código es lo más perecedero de todo.
+    HIPOCAMPO_TIME_DECAY=0 desactiva el decaimiento para diagnóstico.
+    """
+    if os.environ.get("HIPOCAMPO_TIME_DECAY", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return 1.0
     if dias <= 7:
         return 1.0
-    return max(0.2, math.exp(-lmbda * dias))
+    tipo = (tipo or "").lower()
+    nivel = (nivel or "").lower()
+    if tipo == "code_snippet":
+        lmbda, piso = 0.08, 0.10
+    elif nivel == "automatica":
+        lmbda, piso = 0.005, 0.80
+    elif nivel == "semantica":
+        lmbda, piso = 0.01, 0.70
+    else:
+        if lmbda is None:
+            lmbda = _cargar_time_decay_lambda()
+        piso = 0.30
+    return max(piso, math.exp(-lmbda * dias))
 
 
 def _aplicar_decaimiento_temporal(resultados, hoy=None, query=""):
@@ -1305,13 +1325,19 @@ def _aplicar_decaimiento_temporal(resultados, hoy=None, query=""):
             if q_norm in texto_norm:
                 r["exact_phrase"] = True
                 continue
-        fecha_str = (r.get("metadatos") or {}).get("date", "")
+        meta = r.get("metadatos") or {}
+        fecha_str = meta.get("date", "")
         if fecha_str:
             try:
                 partes = fecha_str.split("-")
                 fecha = date(int(partes[0]), int(partes[1]), int(partes[2]))
                 dias = (hoy - fecha).days
-                decay = _time_decay(dias, lmbda)
+                decay = _time_decay(
+                    dias,
+                    lmbda,
+                    nivel=meta.get("nivel"),
+                    tipo=meta.get("type") or r.get("memory_type"),
+                )
                 if decay < 1.0:
                     r["score"] = round(r["score"] * decay, 1)
                     r["time_decay"] = decay
@@ -2423,6 +2449,55 @@ def _penalizar_menciones_meta(resultados, query, max_items=60):
     return resultados
 
 
+def _deduplicar_resultados(resultados):
+    """Colapsa textos idénticos en la respuesta (copias del mismo chunk).
+
+    Un mismo bloque indexado en archivos distintos vota varias veces y desplaza
+    a memorias curadas. Se conserva el mejor puntuado (la lista llega ordenada)
+    sin borrar filas: search_code sigue viendo cada archivo por separado.
+    """
+    vistos = set()
+    salida = []
+    for r in resultados:
+        texto = (r.get("contenido") or "").strip()
+        clave = texto if texto else f"id:{r.get('id')}"
+        if clave in vistos:
+            continue
+        vistos.add(clave)
+        salida.append(r)
+    return salida
+
+
+def _penalizar_codigo_indexado(resultados, filtros):
+    """Atenúa fragmentos de código indexado en búsquedas generales.
+
+    2026-12-12: 2.723 code_snippet (63% del corpus) competían de igual a igual
+    con las memorias curadas y enterraban el recall (Recall@5 0.412). El atajo
+    es configurable: HIPOCAMPO_PENAL_CODIGO=1.0 lo desactiva. No aplica cuando
+    la búsqueda pide explícitamente code_snippet; search_code usa su propio
+    path SQL y tampoco pasa por aquí.
+    """
+    if not resultados:
+        return resultados
+    try:
+        factor = float(os.environ.get("HIPOCAMPO_PENAL_CODIGO", "0.75"))
+    except ValueError:
+        factor = 0.75
+    if factor >= 1.0:
+        return resultados
+    if str((filtros or {}).get("memory_type") or "").lower() == "code_snippet":
+        return resultados
+    for r in resultados:
+        meta = r.get("metadatos") or {}
+        tipo = str(r.get("memory_type") or meta.get("type") or "").lower()
+        if tipo == "code_snippet" or meta.get("source") == "code_index":
+            r["score"] = round(float(r.get("score", 0)) * factor, 1)
+            motivos = r.setdefault("match_reason", [])
+            if "código atenuado" not in motivos:
+                motivos.append("código atenuado")
+    return resultados
+
+
 def _anotar_pasajes(resultados, query, max_items=60):
     """Añade el mejor pasaje y premia proximidad de conceptos.
 
@@ -2653,9 +2728,13 @@ def bire_search(
     if ids:
         filtros["ids"] = [int(x) for x in ids]
     if created_after:
-        filtros["created_after"] = created_after
+        # FIX 2026-12-12: el argumento llegaba CRUDO ("29d") y _filtros_mv_sql
+        # lo comparaba como texto contra metadatos->>'date' ('YYYY-MM-DD'):
+        # "14d" no filtraba nada y "29d"/"30d" devolvían 0 resultados.
+        # La sintaxis after:/before: sí pasaba por _fecha_filtro; el argumento no.
+        filtros["created_after"] = _fecha_filtro(created_after)
     if created_before:
-        filtros["created_before"] = created_before
+        filtros["created_before"] = _fecha_filtro(created_before)
     if session_id:
         filtros["session_id"] = session_id
     session_id = filtros.get("session_id", "") or session_id
@@ -2686,9 +2765,15 @@ def bire_search(
         if filtros:
             where, args = _filtros_mv_sql(filtros)
             if where:
+                # 500 dejaba fuera las memorias viejas en ventanas amplias
+                # (before:/after: de meses). Configurable y acotado.
+                try:
+                    limite_filtro = max(1, int(os.environ.get("HIPOCAMPO_FILTRO_MAX_IDS", "5000")))
+                except ValueError:
+                    limite_filtro = 5000
                 cur.execute(
-                    f"SELECT id FROM memoria_vectorial WHERE {where} ORDER BY id DESC LIMIT 500",
-                    args,
+                    f"SELECT id FROM memoria_vectorial WHERE {where} ORDER BY id DESC LIMIT %s",
+                    args + [limite_filtro],
                 )
                 filtro_ids = [row[0] for row in cur.fetchall()]
                 if not filtro_ids:
@@ -2770,6 +2855,7 @@ def bire_search(
         fusionados = _aplicar_boost_frase(fusionados, phrases, q or query)
         fusionados = _anotar_pasajes(fusionados, q or query)
         fusionados = _penalizar_menciones_meta(fusionados, q or query)
+        fusionados = _penalizar_codigo_indexado(fusionados, filtros)
 
         if not include_pending:
             fusionados = [r for r in fusionados if not r.get("pending")]
@@ -2778,6 +2864,7 @@ def bire_search(
         # siempre por encima de la expansión por tags, que es RESPALDO (score plano 70->42
         # en el híbrido empataba el top y enterraba los relevantes).
         fusionados.sort(key=lambda r: (r.get("method") == "expansion_por_tags", -r.get("score", 0)))
+        fusionados = _deduplicar_resultados(fusionados)
 
         filtrados = [r for r in fusionados if r["score"] >= umbral_minimo]
         if session_id:
