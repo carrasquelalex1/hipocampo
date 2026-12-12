@@ -8,7 +8,7 @@ The Hipocampo MCP Server exposes the core dual-memory search and persistence eng
 
 ## ⚙️ Requirements
 
-* **Python 3.13+**
+* **Python 3.11–3.13**
 * `mcp>=1.0.0`
 * `openai>=1.0.0`
 * `psycopg2-binary>=2.9`
@@ -22,7 +22,8 @@ The Hipocampo MCP Server exposes the core dual-memory search and persistence eng
 pip3 install -r requirements.txt
 
 # 2. Configure environment variables (ensure .env exists in the project root)
-# DB_HOST, DB_USER, DB_NAME, NVIDIA_API_KEY
+# DB_HOST, DB_USER, DB_NAME, EMBED_BASE_URL/EMBED_MODEL (Ollama default)
+# NVIDIA_API_KEY solo si usas NIM/API externa
 ```
 
 ### Running the Server

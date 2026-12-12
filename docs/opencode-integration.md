@@ -25,7 +25,7 @@ Al configurar Hipocampo MCP con OpenCode, el servidor:
 Asegúrate de que:
 - **PostgreSQL 17** esté instalado con las extensiones `vector` y `pg_trgm`.
 - La base de datos `hipocampo_db` exista y tenga las tablas `memoria_vectorial` y `memory_items`.
-- **Python 3.13+** y las dependencias de `requirements.txt` estén instaladas.
+- **Python 3.11–3.13** y las dependencias de `requirements.txt` estén instaladas.
 
 ```bash
 # Verificar extensiones de PostgreSQL
@@ -51,12 +51,15 @@ DB_USER=tu_usuario_postgres
 DB_PASSWORD=  # Dejar vacío si usas autenticación por socket
 DB_HOST=/var/run/postgresql
 
-# === API NVIDIA (para embeddings con nv-embedqa-e5-v5) ===
-# === API NVIDIA (para embeddings) ===
-NVIDIA_API_KEY=nvapi-<tu-clave>
+# === Embeddings locales (default) ===
+EMBED_BASE_URL=http://127.0.0.1:11434/v1
+EMBED_MODEL=qwen3-embedding:0.6b
+
+# === NVIDIA NIM (opcional; solo si no usas Ollama) ===
+# NVIDIA_API_KEY=nvapi-<tu-clave>
 ```
 
-> ⚠️ **Nota:** Si usas **NVIDIA NIM** para embeddings (recomendado), la `NVIDIA_API_KEY` es **obligatoria**.
+> **Nota:** el default es **Ollama local** (`qwen3-embedding:0.6b`, 1024d). `NVIDIA_API_KEY` solo es necesaria si eliges NIM o una API externa.
 
 ---
 
@@ -69,7 +72,7 @@ Edita el archivo de configuración de OpenCode (`~/.config/opencode/opencode.jso
   "mcp": {
     "hipocampo": {
       "type": "local",
-      "command": ["/home/usuario/tu_venv/bin/python3", "/home/usuario/hipocampo_mcp_server.py"],
+      "command": ["/home/usuario/.local/share/hipocampo/.venv/bin/python3", "/home/usuario/.local/share/hipocampo/scripts/hipocampo_mcp_server.py"],
       "enabled": true,
       "timeout": 120000
     }
@@ -78,39 +81,23 @@ Edita el archivo de configuración de OpenCode (`~/.config/opencode/opencode.jso
 ```
 
 #### Ajustes Clave:
-- **`command`**: Debe apuntar al **script copiado** en la raíz del home (ej. `/home/usuario/hipocampo_mcp_server.py`).
+- **`command`**: Debe apuntar al script del install-dir (default `~/.local/share/hipocampo/scripts/hipocampo_mcp_server.py`), no a una copia en el home.
 - **`timeout`**: Aumentado a `120000` (2 minutos) para evitar cortes en búsquedas complejas.
 - **`enabled`**: `true` para activar el servidor al iniciar OpenCode.
 
 ---
 
-### 4️⃣ Preparar el Script del Servidor MCP
+### 4️⃣ Preparar el Servidor MCP
 
-El script `scripts/hipocampo_mcp_server.py` usa rutas **relativas** para buscar scripts auxiliares. Para que funcione con OpenCode, copia el script a la raíz del directorio de usuario:
+Las versiones actuales importan el paquete `hipocampo` y las funciones de `scripts/` directamente; **no necesitas copiar scripts ni crear enlaces simbólicos**. Usa el script del install-dir:
 
 ```bash
-# Copiar el script a la raíz del usuario
-cp hipocampo/scripts/hipocampo_mcp_server.py hipocampo_mcp_server.py
-
-# Crear enlaces simbólicos para scripts auxiliares (en la raíz)
-ln -sf "$PWD/hipocampo/scripts/hipocampo_search.py" hipocampo_search.py
-ln -sf "$PWD/hipocampo/scripts/hipocampo_health.py" hipocampo_health.py
-ln -sf "$PWD/hipocampo/scripts/hipocampo_stats.py" hipocampo_stats.py
-ln -sf "$PWD/hipocampo/scripts/hipocampo_dedup.py" hipocampo_dedup.py
-ln -sf "$PWD/hipocampo/scripts/hipocampo_checkpoint.py" hipocampo_checkpoint.py
+# Default del instalador (~/.local/share/hipocampo)
+~/.local/share/hipocampo/.venv/bin/python3 \
+  ~/.local/share/hipocampo/scripts/hipocampo_mcp_server.py
 ```
 
-#### Alternativa: Usar Rutas Absolutas
-Si prefieres no usar enlaces simbólicos, edita el script copiado y reemplaza:
-```python
-# Antes (rutas dinámicas)
-SEARCH_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hipocampo_search.py")
-ENV_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
-
-# Después (rutas absolutas)
-   SEARCH_SCRIPT = "/home/usuario/.gemini/scripts/hipocampo_search.py"
-   ENV_PATH = "/home/usuario/.env"
-```
+Si instalaste con `--install-dir DIR`, ajusta ambas rutas a `DIR`.
 
 ---
 
@@ -120,7 +107,7 @@ Antes de reiniciar OpenCode, verifica que el servidor funcione:
 
 ```bash
 # Iniciar el servidor en modo stdio (para OpenCode)
-/home/usuario/tu_venv/bin/python3 /home/usuario/hipocampo_mcp_server.py
+~/.local/share/hipocampo/.venv/bin/python3 ~/.local/share/hipocampo/scripts/hipocampo_mcp_server.py
 ```
 
 Si el servidor **no muestra errores**, está listo para ser usado por OpenCode.
@@ -150,22 +137,19 @@ Si el servidor **no muestra errores**, está listo para ser usado por OpenCode.
 **Solución:**
 - Verifica que el script no tenga errores de sintaxis:
   ```bash
-   /home/usuario/tu_venv/bin/python3 -m py_compile /home/usuario/hipocampo_mcp_server.py
+   ~/.local/share/hipocampo/.venv/bin/python3 -m py_compile ~/.local/share/hipocampo/scripts/hipocampo_mcp_server.py
   ```
 - Revisa los logs de OpenCode:
   ```bash
   tail -f ~/.local/share/opencode/logs/*.log
   ```
 
-#### ❌ Problema: `NVIDIA_API_KEY` no encontrada
-**Causa:** El archivo `.env` no está en la ruta esperada o la variable no está definida.
+#### ❌ Problema: `NVIDIA_API_KEY` no encontrada (solo si usas NIM)
+**Causa:** Elegiste NIM/API externa pero el `.env` no está en la ruta esperada o la variable no está definida.
 **Solución:**
-- Asegúrate de que el archivo `.env` exista (ej. en `~/.env` o `/home/usuario/scripts/.env`) **y contenga** `NVIDIA_API_KEY`.
-- O define la variable directamente en el sistema:
-  ```bash
-  echo 'export NVIDIA_API_KEY="nvapi-<tu-clave>"' >> ~/.bashrc
-  source ~/.bashrc
-  ```
+- Usa el `.env` del instalador (default `~/.local/share/hipocampo/.env`, permisos 600) o el de tu `--install-dir`.
+- Si el servidor corre por systemd, define la variable en su `.env` (no en `.bashrc`).
+- Si usas Ollama local, ignora este error: no necesitas `NVIDIA_API_KEY`.
 
 #### ❌ Problema: Error de conexión a PostgreSQL
 **Causa:** Credenciales incorrectas o el socket de PostgreSQL no está disponible.
@@ -183,7 +167,7 @@ Si el servidor **no muestra errores**, está listo para ser usado por OpenCode.
 
 ## 📝 Configuración Recomendada para `.env`
 
-Para evitar problemas, usa este template (ej. en `~/.env` o `~/.config/hipocampo/.env`):
+Para evitar problemas, usa el `.env` generado por el instalador (default `~/.local/share/hipocampo/.env`, permisos 600) o el de tu `--install-dir`:
 
 ```env
 # === PostgreSQL ===
@@ -192,11 +176,15 @@ DB_USER=tu_usuario_postgres
 DB_PASSWORD=  # Vacío si usas autenticación por socket
 DB_HOST=/var/run/postgresql
 
-# === NVIDIA NIM (Embeddings) ===
-NVIDIA_API_KEY=nvapi-<tu-clave>
+# === Embeddings locales (default) ===
+EMBED_BASE_URL=http://127.0.0.1:11434/v1
+EMBED_MODEL=qwen3-embedding:0.6b
 
-# === OpenAI (Opcional, para compatibilidad) ===
-OPENAI_API_KEY=sk-...
+# === NVIDIA NIM (opcional) ===
+# NVIDIA_API_KEY=nvapi-<tu-clave>
+
+# === OpenAI (opcional) ===
+# OPENAI_API_KEY=sk-...
 ```
 
 ---
@@ -207,7 +195,7 @@ Si prefieres que el servidor MCP **siempre esté activo** (independientemente de
 
 1. **Copia el archivo de servicio**:
    ```bash
-   cp hipocampo/scripts/hipocampo-mcp.service ~/.config/systemd/user/
+   cp scripts/hipocampo-mcp.service ~/.config/systemd/user/
    ```
 
 2. **Edita el archivo** para usar la ruta correcta:
@@ -218,9 +206,9 @@ Si prefieres que el servidor MCP **siempre esté activo** (independientemente de
 
    [Service]
    Type=simple
-   ExecStart=/home/usuario/tu_venv/bin/python3 /home/usuario/hipocampo_mcp_server.py --http 8001  # Streamable HTTP (recomendado)
-# Para legacy SSE: python3 /home/usuario/hipocampo_mcp_server.py --sse 8001 (deprecado)
-   WorkingDirectory=/home/usuario
+   ExecStart=%h/.local/share/hipocampo/.venv/bin/python3 %h/.local/share/hipocampo/scripts/hipocampo_mcp_server.py --http 8001  # Streamable HTTP (recomendado)
+# Para legacy SSE: python3 %h/.local/share/hipocampo/scripts/hipocampo_mcp_server.py --sse 8001 (deprecado)
+   WorkingDirectory=%h/.local/share/hipocampo
    Restart=on-failure
    RestartSec=5
    # No necesita EnvironmentFile: el script carga .env automáticamente con load_dotenv()

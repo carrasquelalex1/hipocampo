@@ -127,5 +127,5 @@ Total estimado: ~280 líneas código + ~115 líneas tests = ~400 líneas.
 **Verificación post-implementación:**
 ```bash
 systemctl --user restart hipocampo-mcp.service
-cd /home/alex/.hipocampo/repo && .hipocampo/venv/bin/python -m pytest tests/ -x -q
+cd ~/.hipocampo/repo && .venv/bin/python -m pytest tests/ -x -q
 ```

@@ -416,7 +416,8 @@ SVC
 
     # Timer trimestral de revisión de reglas automatica (cada 72h)
     if [[ -f "$INSTALL_DIR/scripts/hipocampo-review.service" ]]; then
-        cp "$INSTALL_DIR/scripts/hipocampo-review.service" "$UDIR/hipocampo-review.service"
+        sed "s|^ExecStart=.*|ExecStart=$VENV_DIR/bin/python $INSTALL_DIR/scripts/run_maintenance.py --apply --quiet --review-only|" \
+            "$INSTALL_DIR/scripts/hipocampo-review.service" > "$UDIR/hipocampo-review.service"
         cp "$INSTALL_DIR/scripts/hipocampo-review.timer" "$UDIR/"
         systemctl --user daemon-reload
         systemctl --user enable --now hipocampo-review.timer 2>/dev/null \

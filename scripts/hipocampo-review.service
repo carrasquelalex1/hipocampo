@@ -6,7 +6,8 @@ After=network.target postgresql.service
 Type=oneshot
 Environment=HIPOCAMPO_MAINT_MIN_AGE_DAYS=7
 Environment=HIPOCAMPO_MAINT_DECAY_MIN_AGE_DAYS=60
-ExecStart=/usr/bin/python3 %h/.hipocampo/scripts/run_maintenance.py --apply --quiet --review-only
+# Default del instalador; install.sh reescribe esta línea con el venv/install-dir reales.
+ExecStart=%h/.local/share/hipocampo/.venv/bin/python3 %h/.local/share/hipocampo/scripts/run_maintenance.py --apply --quiet --review-only
 StandardOutput=journal
 StandardError=journal
 TimeoutStartSec=300
