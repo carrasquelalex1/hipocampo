@@ -515,7 +515,7 @@ hipocampo/
 | PostgreSQL | 17+ | Base de datos principal |
 | pgvector | 0.4+ | Indexación y búsqueda vectorial (HNSW) |
 | pg_trgm | (incluido en contrib) | Búsqueda textual con trigramas (GIN) |
-| Python | 3.13+ | Scripts de persistencia y búsqueda |
+| Python | 3.11–3.13 | Scripts de persistencia y búsqueda |
 | NVIDIA API Key | — | Generación de embeddings (`nvidia/nv-embedqa-e5-v5`) |
 | psycopg2 | 2.9+ | Conexión Python-PostgreSQL |
 | openai | 2.0+ | Cliente NVIDIA |

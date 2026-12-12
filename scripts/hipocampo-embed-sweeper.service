@@ -7,9 +7,9 @@ After=network.target
 [Service]
 Type=oneshot
 # Ajusta las rutas a tu instalación (python del venv y repo):
-EnvironmentFile=-%h/.hipocampo/.env
-ExecStart=/usr/bin/python3 %h/.hipocampo/scripts/hipocampo_embed_sweeper.py
-WorkingDirectory=%h/.hipocampo/repo
+EnvironmentFile=-%h/.local/share/hipocampo/.env
+ExecStart=%h/.local/share/hipocampo/.venv/bin/python3 %h/.local/share/hipocampo/scripts/hipocampo_embed_sweeper.py
+WorkingDirectory=%h/.local/share/hipocampo
 Nice=10
 # Peor caso ~72 min (4×timeout 900s + esperas por fila); margen sin SIGTERM.
 TimeoutStartSec=4800

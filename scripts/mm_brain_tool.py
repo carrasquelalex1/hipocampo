@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# mm_brain_tool.py v6.0 - Nucleo Evolucionado
+# mm_brain_tool.py v6.1 - Nucleo Evolucionado
 # Migrado al SDK openai/NVIDIA y soporte para Memoria de Codigo.
 #
 # CONFIGURACIÓN: usa variables de entorno (ver .env.example)

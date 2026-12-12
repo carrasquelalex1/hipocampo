@@ -58,7 +58,7 @@ Additional details:
 
 ## Configuration
 
-Add to `~/.hipocampo/.env` (loaded by the systemd service):
+Add to the install-dir `.env` (default `~/.local/share/hipocampo/.env`, loaded by the systemd service):
 
 ```bash
 HIPOCAMPO_TYPESAFE=1
@@ -94,7 +94,7 @@ Thresholds live in `scripts/typesafe_client.py`:
 ## Verification
 
 ```bash
-set -a; source ~/.hipocampo/.env; set +a
+set -a; source ~/.local/share/hipocampo/.env; set +a
 cd scripts
 python3 - <<'EOF'
 import typesafe_client as ts

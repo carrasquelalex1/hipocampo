@@ -290,12 +290,12 @@ Si existe una regla inmunológica para ese archivo, aparecerá en los resultados
 
 ### Local (Streamable HTTP, recomendado)
 ```bash
-python3 /home/alex/.hipocampo/scripts/hipocampo_mcp_server.py --http 8001
+python3 ~/.local/share/hipocampo/scripts/hipocampo_mcp_server.py --http 8001
 ```
 
 ### Local (stdio, para clientes desktop)
 ```bash
-python3 /home/alex/.hipocampo/scripts/hipocampo_mcp_server.py
+python3 ~/.local/share/hipocampo/scripts/hipocampo_mcp_server.py
 ```
 
 ### Remoto (Hugging Face Spaces — gratis, sin API key)

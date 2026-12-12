@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.carrasquelalex1/hipocampo",
   "title": "Hipocampo MCP",
-  "description": "Bilingual dual memory with SSC for AI agents. Semantic search, embeddings, profiles.",
-  "version": "1.0.1",
+  "description": "Bilingual dual memory with SSC/BIRE hybrid search, structured filters, TypeSafe judgments, code RAG and self-healing embeddings.",
+  "version": "6.1.0",
   "remotes": [
     {
       "type": "streamable-http",

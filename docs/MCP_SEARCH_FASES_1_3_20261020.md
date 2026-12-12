@@ -157,3 +157,14 @@ El caso `duplicados exactos 29 campos` aparece en #3 (Recall@5 sí; MRR baja el 
 - Los embeddings de summary/chunks del backfill quedaron en 0; los canales semánticos de summary/chunk funcionarán cuando se ejecute el backfill con `--embed-summaries --embed-chunks` o cuando se activen `HIPOCAMPO_SUMMARY_EMBED=1` / `HIPOCAMPO_CHUNK_EMBED_MAX>0`. En CPU cada embedding extra puede tardar ~68 s y compite con la consulta; por eso el default es 0. El canal léxico ya funciona.
 - `rerank="always"` puede degradar casos donde el juez solo ve el inicio de un recuerdo largo; el default `auto` evita ese caso con el gating por proximidad/frase/score. Si se necesita máximo recall, usar `never` y revisar el top.
 - Commiteado en local y en el espejo remoto, y publicado en `origin/main`. Los respaldos, `.bak_*` y `hipocampo_search.php` quedaron fuera del commit.
+
+---
+
+## Actualización 2026-12-12 — fixes de búsqueda
+
+- Filtros `created_after`/`created_before` por argumento normalizados: `29d`/`30d` devolvían 0 y `14d` no filtraba.
+- Prefiltro `HIPOCAMPO_FILTRO_MAX_IDS=5000` (antes 500).
+- Indexador idempotente por `(rel_path, content_hash)`; dedup exacto por archivo con remapeo de enlaces.
+- Ranking: `code_snippet` ×0.75 (`HIPOCAMPO_PENAL_CODIGO`), dedupe de contenido idéntico y decaimiento por tipo (`HIPOCAMPO_TIME_DECAY`).
+- Re-benchmark local (17 casos, corpus ~3.045): Recall@5 **0.412 → 0.941**, MRR@5 **0.353 → 0.912**, Top-1 **0.294 → 0.882**. La línea base de octubre (1.000) correspondía a otro corpus/modelo; no es comparable directamente.
+- Límite conocido: `#4039` (`transcript temporal eliminado`) queda ~puesto 735 por coseno con `qwen3-embedding:0.6b`; es limitación del modelo de embeddings, no del ranking.

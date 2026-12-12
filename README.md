@@ -21,7 +21,7 @@ pinned: false
   Persistent memory for autonomous AI agents · PostgreSQL 17 + pgvector · Hybrid Search · MCP Server
 </p>
 
-[![Version](https://img.shields.io/badge/version-6.0.0-blue.svg)](https://github.com/carrasquelalex1/hipocampo)
+[![Version](https://img.shields.io/badge/version-6.1.0-blue.svg)](https://github.com/carrasquelalex1/hipocampo)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![MCP Server](https://img.shields.io/badge/MCP-Server-blue)](https://alexbell1-hipocampo-mcp.hf.space/mcp)
 [![MCP Registry](https://img.shields.io/badge/MCP%20Registry-active-green)](https://registry.modelcontextprotocol.io/v0.1/servers?search=carrasquelalex1/hipocampo)
@@ -55,9 +55,9 @@ URL: https://alexbell1-hipocampo-mcp.hf.space/mcp
 }
 ```
 
-**Embedding model:** `sentence-transformers/all-MiniLM-L6-v2` (384 dims) via **Hugging Face Inference API** (free, no credit card required).
+**Embedding model:** `qwen3-embedding:0.6b` (1024 dims) via **Ollama** local by default. Optional: **NVIDIA NIM** or any OpenAI-compatible endpoint via `EMBED_BASE_URL` / `EMBED_MODEL`.
 
-## ⚡ Instalación Zero-Touch — Auto-Installer v6.0
+## ⚡ Instalación Zero-Touch — Auto-Installer v6.1
 
 > **Una sola línea.** La terminal hace todo: PostgreSQL + pgvector, embeddings, base de datos, venv, clientes MCP, servicio systemd con timer de mantenimiento automático.
 
@@ -142,13 +142,13 @@ Hipocampo already reduces context through SSC (selective retrieval). But even th
 * **SSC (experimental)**: Alternative four-phase progressive pipeline: *Tag Router* → *pgvector Top-K* → *GIN Trigram* → *ILIKE Fallback*.
 * **Logarithmic Checkpointing**: Intelligently compresses historical memories based on time decay, shrinking 24-hour granular details into unified 90-day checkpoints.
 * **Automated Tagging Engine**: A robust, Regex-based rule engine that autonomously categorizes and tags records upon persistence.
-* **Cross-System Vector Search**: Unified semantic search across over 1,100 records for deep cross-referencing.
+* **Cross-System Vector Search**: Unified semantic search across thousands of records for deep cross-referencing.
 * **Hybrid Prompt Compression** (v4.0): Two-phase compression pipeline — extractive (sentence-level) for generic text and LLM summarization (via configured embedding endpoint) for technical/code content. Reduces prompt tokens by 20-50% while preserving critical information. Available as `compress_hipocampo` MCP tool.
 * **Memory Graph** (v4.0): Directed graph of semantic relationships between memories. Link related records, navigate with BFS tree, find shortest paths. Available as `link_hipocampo`, `graph_hipocampo`, `path_hipocampo` MCP tools.
 * **Memory Hierarchy with Trigger-Based Prevention** (v4.1): 🧠🧠 Three-level memory (episodic → semantic → automatic) inspired by human mnemonic consolidation. **NEW:** Tag memories with contextual triggers (`trigger:php`, `trigger:chartjs`, `trigger:tomcat`) — when the agent starts working in that context, it searches for matching `automatica` rules and reactivates past errors *before* making the same mistake. This mirrors the biological hippocampus: a partial cue (project + language) triggers full memory retrieval of the error and its solution. Automatic rules are permanent — never compressed, never deleted. `set_nivel_hipocampo(id, nivel)` + `consolidate_hipocampo` tools included.
 * **Code Immune System — Regression Protection** (v4.2): 🛡️ Prevents agents from breaking code that was working. **3-step cycle:** (1) Snapshot functional state before editing, (2) Verify after editing, (3) If something broke → create a permanent `automatica` rule capturing the exact cause, symptom, and fix. Uses immune economy: pre-change snapshots are cheap `episodica` (auto-compressed if no damage), post-break rules are permanent `automatica`. Pre-loaded with fragile file catalog — header.php, conexion.php, utils.php, auth.php, etc. Agents search `trigger:regression trigger:<file>` before every edit to learn what other agents broke before.
 * **Code RAG** (v4.0): Index project source code (PHP, JS, TS, Python, SQL) as semantic embeddings. Search with `search_code(query, language)` — returns real code snippets with file paths and line numbers, not just summaries.
-* **Exponential Time Decay** (v4.0): `final_score = relevance × exp(-λ × days)` with λ=0.05 configurable and 20% floor. Recent knowledge naturally outranks old memories.
+* **Type-Aware Time Decay** (v6.1): `final_score = relevance × exp(-λ × days)` with per-type curves: `automatica` λ=0.005/floor 0.80, `semantica` λ=0.01/floor 0.70, `code_snippet` λ=0.08/floor 0.10, `episodica` floor 0.30. `HIPOCAMPO_TIME_DECAY=0` disables it.
 * **MMR Diversity Anti-Cluster** (v4.3): Maximum Marginal Relevance post-fusion re-ranking prevents dense embedding clusters from monopolizing search results. Iteratively selects results that balance relevance with diversity: `diversity_lambda × relevance - (1-diversity_lambda) × max_similarity_to_selected`. Configurable in `hipocampo_hybrid_config.json`.
 * **Active Forgetting with Archive Tiers** (v5.0): `decay_hipocampo` now archives old `episodica` memories to `memoria_historica` (cold storage) when they exceed age thresholds. Protected levels: `automatica`, `semantica`, `critico` — never archived. New `critico` parameter on `save_hipocampo` for mission-critical memories. `restaurar_historica(id)` restores cold memories back to active tier.
 * **Memory Fatigue Boost** (v5.0): New `memory_access` table tracks per-record access frequency. BIRE search applies a fatigue boost: `boost = min(15, 5·log1p(accesses_7d))·e^(-age_hours/168)`. Frequently accessed memories naturally rank higher — mimicking how the human brain strengthens neural pathways through repeated recall.
@@ -191,7 +191,7 @@ When enabled (`HIPOCAMPO_TYPESAFE=1` + API key), it upgrades every semantic deci
 | Search re-rank (opt-in) | Fixed hybrid ordering | `search_hipocampo(..., rerank="auto")` re-orders the top-N only when the lexical top is weak/tied (one extra call); `"always"` / `"never"` available |
 
 - **Graceful fallback**: if TypeSafe is off, fails, or times out (10s default), every path falls back to the local embedding heuristics — saves and searches never block.
-- **Config**: `HIPOCAMPO_TYPESAFE=1` in `~/.hipocampo/.env`; key via `TYPESAFE_API_KEY` or key file (`TYPESAFE_KEY_FILE`, default `~/.config/typesafe/api_key`). See [docs/TYPESAFE.md](docs/TYPESAFE.md).
+- **Config**: `HIPOCAMPO_TYPESAFE=1` in the install-dir `.env` (default `~/.local/share/hipocampo/.env`); key via `TYPESAFE_API_KEY` or key file (`TYPESAFE_KEY_FILE`, default `~/.config/typesafe/api_key`). See [docs/TYPESAFE.md](docs/TYPESAFE.md).
 - **Measured impact**: [docs/BENCHMARK-CONTRADICCIONES.md](docs/BENCHMARK-CONTRADICCIONES.md) — 27-pair evaluation on a real memory base (methodology, results, caveats).
 - **Privacy note**: judge calls send the compared memory texts to TypeSafe's API (same trust model as the LLM compression endpoint).
 
@@ -207,7 +207,7 @@ Hipocampo's retrieval pipeline combines **pgvector (HNSW)** for semantic search,
 - **Production-grade HNSW indexing** with concurrent writes
 - **pg_trgm-based query expansion** when embeddings alone are insufficient
 
-With ~1,100+ records across two memory tables and growing, Hipocampo needs a database that scales without sacrificing retrieval quality. PostgreSQL + pgvector isn't "heavy" for the sake of it — it's the minimum viable stack to deliver the hybrid accuracy that BIRE and SSC require.
+With thousands of records across two memory tables and growing, Hipocampo needs a database that scales without sacrificing retrieval quality. PostgreSQL + pgvector isn't "heavy" for the sake of it — it's the minimum viable stack to deliver the hybrid accuracy that BIRE and SSC require.
 
 ---
 
@@ -389,12 +389,12 @@ Restart OpenCode for the change to take effect.
 > curl -fsSL https://raw.githubusercontent.com/carrasquelalex1/hipocampo/main/install.sh | bash
 > ```
 >
-> El instalador configura PostgreSQL + pgvector, embeddings, base de datos, venv, clientes MCP y el timer de mantenimiento. Ver [Auto-Installer v6.0](#⚡-instalación-zero-touch--auto-installer-v60) para más detalles.
+> El instalador configura PostgreSQL + pgvector, embeddings, base de datos, venv, clientes MCP y el timer de mantenimiento. Ver [Auto-Installer v6.1](#⚡-instalación-zero-touch--auto-installer-v61) para más detalles.
 
 ### Prerequisites
 * **SO**: Ubuntu 22.04+, Debian 12+, Fedora 39+, Arch Linux, macOS (Homebrew) o **Windows vía WSL2**
 * **PostgreSQL 17+** (with `pgvector` and `pg_trgm` extensions enabled)
-* **Python 3.13+**
+* **Python 3.11–3.13**
 * **Ollama** (default, local) — or **NVIDIA API Key** (for NVIDIA NIM cloud embeddings)
 
 ### Installation
@@ -488,9 +488,8 @@ Hipocampo includes a fully functional **FastMCP** server, allowing LLM agents to
 * `get_hipocampo(id, format="compact")`: Deterministic retrieval by `4039`, `#4039`, `v4039` or `vmi<uuid>` without ranking.
 * `preload_context(project_path, k=8, rerank=False)`: Extract keywords from project path, search relevant memories, return compressed summary. Ideal for session initialization.
 * `compress_hipocampo(query, k=5, method="hybrid", budget_ratio=1.0, include_metadata=False)`: Search + hybrid compression with context budget awareness. Auto-estimates tokens and adjusts k dynamically. Three methods: `"hybrid"` (recommended), `"extractive"` (fastest, no API cost), `"llm"` (highest quality).
-* `save_hipocampo(content, memory_type, code, categories, session_id?, force?, auto_link=False, nivel="episodica")`: Persist data into `memoria_vectorial`. Supports session isolation, auto-dedup, auto-linking, and hierarchical memory levels.
+* `save_hipocampo(content, memory_type, code, categories, session_id?, force?, auto_link=False, nivel="episodica", critico=False, autor="agente", snapshot_for=None)`: Persist data into `memoria_vectorial`. Supports session isolation, auto-dedup, auto-linking, hierarchical levels, critical-memory protection and immune-rule snapshots.
 * `profile_hipocampo(summary, extra, categories)`: Store personal or event-driven user data (`memory_items`).
-* `save_hipocampo` now supports `critico=True` parameter to protect mission-critical memories from decay and archiving.
 
 **Memory Graph (v4.0):**
 * `link_hipocampo(source_id, target_id, relation_type, weight)`: Create a directed edge between two memories. Relation types: `related`, `follow_up`, `part_of`, `references`, `similar`, `chain`.
@@ -499,11 +498,11 @@ Hipocampo includes a fully functional **FastMCP** server, allowing LLM agents to
 * `path_hipocampo(from_id, to_id, max_depth=5)`: Find the shortest BFS path between two memories.
 
 **Code RAG (v4.0):**
-* `index_project(project_path, force=False)`: Scan and index source code files as semantic embeddings. Incremental — only re-indexes changed files (by mtime). Supports PHP, JS, TS, Python, SQL, HTML, CSS, JSON, YAML.
+* `index_project(project_path, force=False)`: Scan and index source code files as semantic embeddings. Idempotent by `(rel_path, content_hash)`: reuses unchanged chunks without re-embedding, inserts new ones and removes stale ones. Supports PHP, JS, TS, Python, SQL, HTML, CSS, JSON, YAML.
 * `search_code(query, k=5, language="")`: Vector search specifically in indexed code snippets. Returns real code with file paths, language, and line numbers.
 
 **CRUD Operations:**
-* `update_hipocampo(id, content?, memory_type?, code?, categories?)`: Update an existing memory. Regenerates embedding if content changes.
+* `update_hipocampo(id, content?, memory_type?, code?, categories?, meta_patch?)`: Update an existing memory. Regenerates embedding in background if content changes; `meta_patch` merges metadata keys (e.g. `md5`, `bytes`).
 * `delete_hipocampo(id)`: Permanently delete a memory by ID.
 * `set_nivel_hipocampo(id, nivel)`: Promote/demote a memory between hierarchical levels (`episodica`, `semantica`, `automatica`).
 * `consolidate_hipocampo(min_age_days=7, dry_run=True)`: Migrate old episodic memories to semantic level with optional content compression.
@@ -517,12 +516,15 @@ Hipocampo includes a fully functional **FastMCP** server, allowing LLM agents to
 * `hipocampo_tune()`: Auto-adjusts BIRE/SSC thresholds and hybrid weights based on real usage data.
 
 **Memory Maintenance (Fase 3):**
-* `hipocampo_dedup(merge)`: Detects and merges duplicate memories (exact + semantic via cosine similarity).
+* `hipocampo_dedup(merge)`: Detects and merges exact duplicates by file and semantic duplicates (cosine), never merging `code_snippet` by similarity alone.
 * `hipocampo_checkpoint(dry_run)`: Logarithmic checkpointing to compress old memories.
 * `hipocampo_maintenance()`: Full maintenance cycle (repair → dedup → checkpoint → tune).
+* `review_automatica(max_age_days=30, dry_run=True)`: Audits `automatica` rules without recent use; with `dry_run=False` degrades inactive rules to `semantica`.
+* `validate_immune_rule(rule_id)`: Validates an immune rule — detects orphaned, contradictory or unlinked rules.
+* `rollback_checkpoint(snapshot_id)`: Verifies/restores memories from a checkpoint snapshot.
 
-**Time Decay:**
-* Scores of memories >7 days old automatically decay ~5% per week (floor at 30%), keeping recent knowledge at the top.
+**Time Decay (v6.1):**
+* Scores decay by age with type-aware curves: `automatica` λ=0.005/floor 0.80, `semantica` λ=0.01/floor 0.70, `code_snippet` λ=0.08/floor 0.10, `episodica` floor 0.30. `HIPOCAMPO_TIME_DECAY=0` disables it.
 
 **Active Forgetting & Tiering (v5.0):**
  * `decay_hipocampo(dry_run=True)`: Extended to archive old `episodica` memories to `memoria_historica` (cold storage). Protected: `automatica`, `semantica`, `critico`. Dry run shows what would be archived.
@@ -566,7 +568,7 @@ DB connection, config loading, and embedding generation are centralized in the `
 
 ```
 hipocampo/
-├── __init__.py       # Package init (version 6.0.0)
+├── __init__.py       # Package init (version 6.1.0)
 └── db.py             # get_conn(), get_embedding(), load_config()
 ```
 
@@ -634,14 +636,14 @@ The MCP server now runs all 16 tools as **async Python coroutines** in HTTP mode
 **Before:**
 - Scripts in `scripts/` were independent copies of the repo — each `git pull` required manual sync, and new files like `hipocampo_compress.py` were missing
 - Local scripts (user-owned) lived in the same `scripts/` directory — no separation from repo files
-- The `hipocampo/` Python package was also a copy: `load_config()` looked for `.env` in `project_root/.env` instead of `~/.hipocampo/.env`, loading incorrect credentials (alex/hipocampo123)
+- The `hipocampo/` Python package was also a copy: `load_config()` looked for `.env` in `project_root/.env` instead of `~/.hipocampo/.env`, loading incorrect credentials (user/password from the wrong `.env`)
 - If the embedding API returned transient HTTP errors (403, 429, timeout), `compress` operations failed with a generic exception
 - The `query_stats` table existed in `esquema.sql` but was never auto-created — `hipocampo_health` reported `DEGRADED`
 - 4 scripts called `register_vector(conn)` on the `_PooledConnection` from `get_conn()` — psycopg2 rejected it with `TypeError`, breaking all vector operations
 - Integration tests sent raw JSON-RPC to FastMCP v1.27+ — missing the `initialize` handshake, failing with `Invalid request parameters`
 
 **Now:**
-- `~/.hipocampo/` is the canonical home: `repo/` (git clone), `~/.hipocampo/scripts/` → `repo/scripts/` (symlink), `~/.hipocampo/hipocampo/` → `repo/hipocampo/` (symlink). Local user scripts moved to `~/.hipocampo/local_scripts/`. `git pull` on `repo/` auto-updates everything
+- `~/.hipocampo/` is the development setup: `repo/` (git clone), `~/.hipocampo/scripts/` → `repo/scripts/` (symlink), `~/.hipocampo/hipocampo/` → `repo/hipocampo/` (symlink). The installer default is `~/.local/share/hipocampo` (adjust to your `--install-dir`). `git pull` on `repo/` auto-updates everything
 - `_find_env()` in `db.py` loads `.env` in deterministic order: `ENV_PATH` env var → `~/.hipocampo/.env` (explicit user config) → `project_root/.env` (Docker/Fly). No more wrong credentials
 - `ensure_stats_table()` runs at module import time in the MCP server — `query_stats` table auto-created on start
 - `hipocampo_compress.py` with explicit exception handling: `RateLimitError`, `APITimeoutError`, `APIConnectionError`, `APIStatusError` → immediate fallback to extractive compression. All other errors → fallback with distinct warning level
@@ -815,7 +817,7 @@ Tests run automatically on every push via [GitHub Actions](.github/workflows/tes
 
 ## 📄 License
 
-This project is licensed under the **MIT License**.
+This project is licensed under the **MIT License**. See [SECURITY.md](SECURITY.md) for reporting vulnerabilities and [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ---
 
@@ -859,7 +861,7 @@ Hipocampo corre como **servidor MCP gratuito** en Hugging Face Spaces. Conéctat
 **🧪 Playground interactivo:** Prueba guardar y buscar recuerdos desde el navegador en [https://alexbell1-hipocampo-mcp.hf.space/](https://alexbell1-hipocampo-mcp.hf.space/) — sin registro ni cliente MCP.
 
 > **⚠️ Importante:** El tier gratuito de Hugging Face es **efímero** — los datos se pierden al reiniciar/desplegar. Esta instancia es solo para pruebas. Para persistencia real, ejecuta Hipocampo localmente o conecta una base externa.
-## ⚡ Instalación Zero-Touch — Auto-Installer v6.0
+## ⚡ Instalación Zero-Touch — Auto-Installer v6.1
 
 > **Una sola línea.** La terminal hace todo: PostgreSQL + pgvector, embeddings, base de datos, venv, clientes MCP, servicio systemd con timer de mantenimiento automático.
 
@@ -949,7 +951,7 @@ Hipocampo ya reduce el contexto mediante SSC (búsqueda selectiva). Pero incluso
 * **Jerarquía de Memoria con Prevención por Disparadores** (v4.1): 🧠🧠 Tres niveles (episódica → semántica → automática) inspirado en consolidación mnémica humana. **NOVEDAD:** Etiqueta recuerdos con disparadores contextuales (`trigger:php`, `trigger:chartjs`, `trigger:tomcat`) — cuando el agente comienza a trabajar en ese contexto, busca reglas `automatica` coincidentes y reactiva errores pasados *antes* de cometer el mismo error. Esto replica el hipocampo biológico: una pista parcial (proyecto + lenguaje) dispara la recuperación completa del error y su solución. Las reglas automáticas son permanentes — nunca se comprimen, nunca se eliminan. Tools: `set_nivel_hipocampo(id, nivel)` + `consolidate_hipocampo`.
 * **Sistema Inmunológico de Código — Protección contra Regresiones** (v4.2): 🛡️ Evita que los agentes rompan código que funcionaba. **Ciclo de 3 pasos:** (1) Snapshot del estado funcional antes de editar, (2) Verificar después de editar, (3) Si algo se rompió → crear regla `automatica` permanente que capture la causa exacta, el síntoma y la solución. Usa economía inmune: los snapshots pre-cambio son `episodica` baratos (se autocomprimen si no hubo daño), las reglas post-rotura son `automatica` permanentes. Precargado con catálogo de archivos frágiles — header.php, conexion.php, utils.php, auth.php, etc. El agente busca `trigger:regresion trigger:<archivo>` antes de cada edición para aprender lo que otros agentes rompieron antes.
 * **RAG de Código** (v4.0): Indexa código fuente de proyectos (PHP, JS, TS, Python, SQL) como embeddings semánticos. Busca con `search_code(consulta, lenguaje)` — devuelve código real con ruta de archivo y números de línea.
-* **Decaimiento Temporal Exponencial** (v4.0): `score_final = relevancia × exp(-λ × días)` con λ=0.05 configurable y piso 20%. El conocimiento reciente pesa naturalmente más.
+* **Decaimiento Temporal por Tipo** (v6.1): `score_final = relevancia × exp(-λ × días)` con curvas por tipo: `automatica` λ=0.005/piso 0.80, `semantica` λ=0.01/piso 0.70, `code_snippet` λ=0.08/piso 0.10, `episodica` piso 0.30. `HIPOCAMPO_TIME_DECAY=0` lo desactiva.
 * **Diversidad MMR Anti-Cluster** (v4.3): Reordenamiento post-fusión con Maximum Marginal Relevance para evitar que clusters densos monopolden los resultados. Selecciona iterativamente resultados balanceando relevancia con diversidad: `diversity_lambda × relevancia - (1-diversity_lambda) × max_similitud_a_seleccionados`. Configurable en `hipocampo_hybrid_config.json`.
 * **Olvido Activo con Tiers de Archivo** (v5.0): `decay_hipocampo` ahora archiva memorias `episodica` antiguas en `memoria_historica` (almacenamiento frío) al superar umbrales de edad. Niveles protegidos: `automatica`, `semantica`, `critico` — nunca se archivan. Nuevo parámetro `critico` en `save_hipocampo` para memorias críticas. `restaurar_historica(id)` restaura memorias frías al tier activo.
 * **Boost de Fatiga de Memoria** (v5.0): Nueva tabla `memory_access` rastrea frecuencia de acceso por registro. BIRE aplica un boost de fatiga: `boost = min(15, 5·log1p(accesos_7d))·e^(-edad_horas/168)`. Las memorias accedidas con frecuencia en una ventana de 7 días suben naturalmente en el ranking — imitando cómo el cerebro fortalece vías neuronales mediante la recuperación repetida.
@@ -991,7 +993,7 @@ Al activarlo (`HIPOCAMPO_TYPESAFE=1` + key), mejora todos los puntos de decisió
 | Re-rank de búsqueda (opcional) | Orden híbrido fijo | `search_hipocampo(..., rerank="auto")` re-ordena el top-N solo si el top léxico es débil/empatado (una llamada extra); también `"always"` / `"never"` |
 
 - **Fallback garantizado**: si TypeSafe está apagado, falla o excede el timeout (10s por defecto), todas las rutas caen a las heurísticas locales — guardados y búsquedas nunca se bloquean.
-- **Config**: `HIPOCAMPO_TYPESAFE=1` en `~/.hipocampo/.env`; key vía `TYPESAFE_API_KEY` o archivo (`TYPESAFE_KEY_FILE`, default `~/.config/typesafe/api_key`). Ver [docs/TYPESAFE.md](docs/TYPESAFE.md).
+- **Config**: `HIPOCAMPO_TYPESAFE=1` en el `.env` del install-dir (default `~/.local/share/hipocampo/.env`); key vía `TYPESAFE_API_KEY` o archivo (`TYPESAFE_KEY_FILE`, default `~/.config/typesafe/api_key`). Ver [docs/TYPESAFE.md](docs/TYPESAFE.md).
 - **Impacto medido**: [docs/BENCHMARK-CONTRADICCIONES.md](docs/BENCHMARK-CONTRADICCIONES.md) — evaluación de 27 pares sobre una base real (metodología, resultados y salvedades).
 - **Privacidad**: las llamadas de juicio envían los textos comparados a la API de TypeSafe (mismo modelo de confianza que el endpoint de compresión LLM).
 
@@ -1007,7 +1009,7 @@ El pipeline de recuperación combina **pgvector (HNSW)** para búsqueda semánti
 - **Indexación HNSW de nivel productivo** con escrituras concurrentes
 - **Expansión por pg_trgm** cuando los embeddings no bastan
 
-Con más de 1,100 registros en dos tablas de memoria y creciendo, Hipocampo necesita una base de datos que escale sin sacrificar calidad de recuperación. PostgreSQL + pgvector no es "pesado" por capricho — es el stack mínimo viable para la precisión híbrida que BIRE y SSC exigen.
+Con miles de registros en dos tablas de memoria y creciendo, Hipocampo necesita una base de datos que escale sin sacrificar calidad de recuperación. PostgreSQL + pgvector no es "pesado" por capricho — es el stack mínimo viable para la precisión híbrida que BIRE y SSC exigen.
 
 ---
 
@@ -1218,61 +1220,64 @@ python3 scripts/hipocampo_mcp_server.py --sse 8001    # legacy (deprecado)
 ### Herramientas MCP Disponibles (40 herramientas)
 
 **Operaciones de Memoria:**
-* `search_hipocampo(consulta, session_id?)`: Búsqueda semántica + léxica híbrida (auto-registra métricas). Filtro opcional por sesión.
-* `quick_hipocampo_search(consulta)`: Alias rápido para búsquedas.
-* `preload_context(ruta_proyecto, k=8)`: Extrae keywords del proyecto, busca memorias relevantes y devuelve resumen comprimido. Ideal para inicio de sesión.
-* `compress_hipocampo(consulta, k=5, method="hybrid", budget_ratio=1.0, include_metadata=False)`: Búsqueda + compresión híbrida con presupuesto de contexto. Auto-estima tokens y ajusta k dinámicamente. Tres métodos: `"hybrid"` (recomendado), `"extractive"` (más rápido, sin costo API), `"llm"` (máxima calidad).
-* `save_hipocampo(contenido, tipo, codigo, categorias, session_id?, force?, auto_link=False, nivel="episodica")`: Guarda datos técnicos en `memoria_vectorial`. Soporta auto-dedup, auto-enlace y niveles jerárquicos.
-* `profile_hipocampo(resumen, extra, categorias)`: Guarda datos de perfil en `memory_items`.
+* `search_hipocampo(query="", code="", categories=None, nivel="", memory_type="", ids=None, created_after="", created_before="", include_pending=True, rerank="auto", rerank_top_k=8, rerank_budget_ms=800, k=5, offset=0, format="compact", snippet_chars=300, include_scores=False, explain=False)`: Búsqueda estructurada + semántica. Acepta sintaxis `code:`/`category:`/`id:`/`after:`, filtros exactos, paginación, salida compact/full/json y `rerank="auto"|"always"|"never"`. Ver [docs/MCP_SEARCH_FASES_1_3_20261020.md](docs/MCP_SEARCH_FASES_1_3_20261020.md).
+* `quick_hipocampo_search(...)`: Alias rápido (mismos argumentos).
+* `get_hipocampo(id, format="compact")`: Recuperación determinista por `4039`, `#4039`, `v4039` o `vmi<uuid>` sin ranking.
+* `preload_context(project_path, k=8, rerank=False)`: Extrae keywords del proyecto, busca memorias relevantes y devuelve un resumen comprimido. Ideal para inicio de sesión.
+* `compress_hipocampo(query, k=5, method="hybrid", budget_ratio=1.0, include_metadata=False)`: Búsqueda + compresión híbrida con presupuesto de contexto. Métodos: `"hybrid"` (recomendado), `"extractive"` (rápido, sin costo API), `"llm"` (máxima calidad).
+* `save_hipocampo(content, memory_type, code, categories, session_id?, force?, auto_link=False, nivel="episodica", critico=False, autor="agente", snapshot_for=None)`: Guarda en `memoria_vectorial` con auto-dedup, auto-enlace, niveles jerárquicos, protección de memorias críticas y snapshots de reglas inmunológicas.
+* `profile_hipocampo(summary, extra, categories)`: Guarda datos de perfil en `memory_items`.
 
 **Grafo de Memoria (v4.0):**
-* `link_hipocampo(origen, destino, tipo_relacion, peso)`: Crea enlace dirigido entre recuerdos. Tipos: `related`, `follow_up`, `part_of`, `references`, `similar`, `chain`.
-* `unlink_hipocampo(id / origen+destino+tipo)`: Elimina enlaces del grafo.
-* `graph_hipocampo(nodo_id, profundidad=2)`: Árbol BFS desde un nodo raíz. `nodo_id=0` muestra vista general.
-* `path_hipocampo(origen, destino, max_depth=5)`: Camino más corto BFS entre dos recuerdos.
+* `link_hipocampo(source_id, target_id, relation_type, weight)`: Crea un enlace dirigido. Tipos: `related`, `follow_up`, `part_of`, `references`, `similar`, `chain`.
+* `unlink_hipocampo(id / source+target+type)`: Elimina enlaces del grafo.
+* `graph_hipocampo(node_id, depth=2)`: Árbol BFS desde un nodo raíz. `node_id=0` muestra la vista general.
+* `path_hipocampo(from_id, to_id, max_depth=5)`: Camino más corto BFS entre dos recuerdos.
 
 **RAG de Código (v4.0):**
-* `index_project(ruta_proyecto, force=False)`: Indexa archivos de código como embeddings semánticos. Incremental — solo re-indexa archivos modificados. Soporta PHP, JS, TS, Python, SQL, HTML, CSS, JSON, YAML.
-* `search_code(consulta, k=5, lenguaje="")`: Búsqueda vectorial en código indexado. Devuelve código real con ruta, lenguaje y líneas.
+* `index_project(project_path, force=False)`: Indexa código como embeddings. Idempotente por `(rel_path, content_hash)`: reutiliza chunks sin re-embedding, inserta nuevos y borra obsoletos. Soporta PHP, JS, TS, Python, SQL, HTML, CSS, JSON, YAML.
+* `search_code(query, k=5, language="")`: Búsqueda vectorial en código indexado; devuelve código real con ruta, lenguaje y líneas.
 
 **Operaciones CRUD:**
-* `update_hipocampo(id, contenido?, tipo?, codigo?, categorias?)`: Actualiza un recuerdo existente. Regenera embedding si cambia el contenido.
+* `update_hipocampo(id, content?, memory_type?, code?, categories?, meta_patch?)`: Actualiza un recuerdo. Regenera el embedding en background si cambia el contenido; `meta_patch` fusiona claves de metadatos.
 * `delete_hipocampo(id)`: Elimina un recuerdo permanentemente por ID.
-* `set_nivel_hipocampo(id, nivel)`: Promueve/degrada un recuerdo entre niveles jerárquicos (`episodica`, `semantica`, `automatica`).
-* `consolidate_hipocampo(dias_min=7, seco=True)`: Migra recuerdos episódicos antiguos a nivel semántico con compresión opcional.
+* `set_nivel_hipocampo(id, nivel)`: Promueve/degrada entre `episodica`, `semantica` y `automatica`.
+* `consolidate_hipocampo(min_age_days=7, dry_run=True)`: Migra recuerdos episódicos antiguos a semánticos con compresión opcional.
 
 **Autodiagnóstico y Reparación:**
-* `hipocampo_health()`: Health check completo (PostgreSQL, API de embeddings, disco, extensiones, índice HNSW).
-* `hipocampo_auto_repair()`: Repara problemas automáticamente (crea tablas, índice HNSW, reinicia PostgreSQL).
+* `hipocampo_health()`: Health check completo (PostgreSQL, embeddings, disco, extensiones, HNSW, embeddings pendientes).
+* `hipocampo_auto_repair()`: Repara problemas detectados (tablas, índice HNSW, PostgreSQL).
 
 **Optimización de Rendimiento (Fase 2):**
-* `hipocampo_stats()`: Métricas de rendimiento, latencia, y recomendaciones de optimización.
+* `hipocampo_stats()`: Métricas de latencia, métodos y recomendaciones.
 * `hipocampo_tune()`: Ajusta thresholds BIRE/SSC y pesos híbridos según uso real.
 
 **Mantenimiento de Memoria (Fase 3):**
-* `hipocampo_dedup(fusionar)`: Detecta y fusiona memorias duplicadas (exactas + semánticas).
-* `hipocampo_checkpoint(seco)`: Checkpointing logarítmico para comprimir memorias antiguas.
-* `hipocampo_maintenance()`: Ciclo completo de mantenimiento (reparar → dedup → checkpoint → tune).
+* `hipocampo_dedup(merge)`: Detecta y fusiona duplicados exactos por archivo y semánticos (cosine); nunca fusiona `code_snippet` por similitud sola.
+* `hipocampo_checkpoint(dry_run)`: Checkpointing logarítmico para comprimir memorias antiguas.
+* `hipocampo_maintenance()`: Ciclo completo (reparar → dedup → checkpoint → tune).
+* `review_automatica(max_age_days=30, dry_run=True)`: Audita reglas `automatica` sin uso; con `dry_run=False` degrada las inactivas a `semantica`.
+* `validate_immune_rule(rule_id)`: Valida una regla inmunológica (huérfana, contradictoria o sin enlaces).
+* `rollback_checkpoint(snapshot_id)`: Verifica/restaura memorias desde un snapshot de checkpoint.
 
-**Decaimiento Temporal:**
-* Scores de memorias >7 días decaen ~5% por semana (piso 30%), priorizando conocimiento reciente.
+**Decaimiento Temporal (v6.1):**
+* Los scores decaen por edad con curvas por tipo: `automatica` λ=0.005/piso 0.80, `semantica` λ=0.01/piso 0.70, `code_snippet` λ=0.08/piso 0.10, `episodica` piso 0.30. `HIPOCAMPO_TIME_DECAY=0` lo desactiva.
 
 **Olvido Activo y Tiering (v5.0):**
-* `decay_hipocampo(seco=True)`: Archiva memorias `episodica` antiguas a `memoria_historica` (almacenamiento frío). Protegidos: `automatica`, `semantica`, `critico`. Modo seco muestra qué se archivaría.
-* `hipocampo_budget(seco=True)`: Muestra distribución de memorias en tiers HOT/WARM/COLD. Cap del tier hot: 5000.
-* `restaurar_historica(id)`: Restaura una memoria fría del archivo al tier activo.
-* `contradicciones_hipocampo(id=None)`: Auditoría de contradicciones bajo demanda. Con ID: verifica una memoria. Sin ID: escanea todas.
+* `decay_hipocampo(dry_run=True)`: Archiva `episodica` antiguas a `memoria_historica`. Protegidos: `automatica`, `semantica`, `critico`.
+* `hipocampo_budget(dry_run=True)`: Distribución HOT/WARM/COLD. Cap hot: 5000.
+* `restaurar_historica(id)`: Restaura una memoria fría al tier activo.
+* `contradicciones_hipocampo(id=None)`: Auditoría de contradicciones bajo demanda.
+
+**Preservación de Conocimiento del Oficio (v4.3):**
+* `review_trade_knowledge(dry_run=True)`: Lista memorias `infrastructure` cerca de su límite de decaimiento (>150 días).
+* `list_trade_knowledge()`: Lista memorias `trade_knowledge=true` con su perfil de reutilización/dominio.
 
 **Watcher de Archivos (v5.0):**
-* `list_watch_dirs()`: Lista los directorios monitoreados para auto-reindexación.
-* `add_watch_dir(path, patterns=["*.php","*.py","*.js"])`: Agrega un directorio al watch list.
-* `remove_watch_dir(path)`: Elimina un directorio del watch list.
-* `reindex_now(path=None)`: Dispara reindexación inmediata de archivos modificados (o todos si no se da path).
+* `list_watch_dirs()`, `add_watch_dir(path, patterns=["*.php","*.py","*.js"])`, `remove_watch_dir(path)`, `reindex_now(path=None)`.
 
 **Webhooks (Watch):**
-* `watch_hipocampo(patron, webhook_url)`: Registra un webhook que se dispara en eventos save/update/delete cuando el contenido coincide con un patrón.
-* `unwatch_hipocampo(id)`: Elimina un webhook registrado.
-* `list_watches()`: Lista todos los webhooks activos.
+* `watch_hipocampo(pattern, webhook_url)`, `unwatch_hipocampo(id)`, `list_watches()`.
 
 ### Arquitectura Modular
 
@@ -1280,7 +1285,7 @@ La conexión a BD, configuración y generación de embeddings están centralizad
 
 ```
 hipocampo/
-├── __init__.py       # Inicialización del paquete (v6.0.0)
+├── __init__.py       # Inicialización del paquete (v6.1.0)
 └── db.py             # get_conn(), get_embedding(), load_config()
 ```
 
@@ -1350,14 +1355,14 @@ El servidor MCP ahora ejecuta las 16 herramientas como **corutinas async** en mo
 **Antes:**
 - Los scripts en `scripts/` eran copias independientes del repo — cada `git pull` requería sincronización manual, y archivos nuevos como `hipocampo_compress.py` no se propagaban
 - Scripts locales (del usuario) convivían en el mismo `scripts/` — sin separación de archivos del repo
-- El paquete `hipocampo/` era también copia: `load_config()` buscaba `.env` en `project_root/.env` en vez de `~/.hipocampo/.env`, cargando credenciales incorrectas (alex/hipocampo123)
+- El paquete `hipocampo/` era también copia: `load_config()` buscaba `.env` en `project_root/.env` en vez de `~/.hipocampo/.env`, cargando credenciales incorrectas (usuario/clave del `.env` equivocado)
 - Si la API de embeddings devolvía errores HTTP transitorios (403, 429, timeout), las operaciones de compresión fallaban con excepción genérica
 - La tabla `query_stats` existía en `esquema.sql` pero nunca se creaba automáticamente — `hipocampo_health` reportaba `DEGRADED`
 - 4 scripts llamaban `register_vector(conn)` sobre el `_PooledConnection` devuelto por `get_conn()` — psycopg2 lo rechazaba con `TypeError`, rompiendo todas las operaciones vectoriales
 - Los tests de integración enviaban JSON-RPC raw a FastMCP v1.27+ — sin el handshake `initialize`, fallaban con `Invalid request parameters`
 
 **Ahora:**
-- `~/.hipocampo/` es el directorio canónico: `repo/` (clon git), `~/.hipocampo/scripts/` → `repo/scripts/` (symlink), `~/.hipocampo/hipocampo/` → `repo/hipocampo/` (symlink). Scripts locales del usuario movidos a `~/.hipocampo/local_scripts/`. `git pull` en `repo/` actualiza todo automáticamente
+- `~/.hipocampo/` es el entorno de desarrollo: `repo/` (clon git), `~/.hipocampo/scripts/` → `repo/scripts/` (symlink), `~/.hipocampo/hipocampo/` → `repo/hipocampo/` (symlink). El instalador usa por defecto `~/.local/share/hipocampo` (ajusta a tu `--install-dir`). `git pull` en `repo/` actualiza todo automáticamente
 - `_find_env()` en `db.py` carga `.env` en orden determinista: `ENV_PATH` → `~/.hipocampo/.env` (config explícita del usuario) → `project_root/.env` (Docker/Fly). Sin más credenciales incorrectas
 - `ensure_stats_table()` se ejecuta al importar el módulo del MCP server — la tabla `query_stats` se crea automáticamente al iniciar
 - `hipocampo_compress.py` con manejo explícito de excepciones: `RateLimitError`, `APITimeoutError`, `APIConnectionError`, `APIStatusError` → fallback inmediato a compresión extractiva. Otros errores → fallback con log de advertencia diferenciado
