@@ -209,6 +209,65 @@ def mismo_hecho(a: str, b: str, min_conf: float | None = None) -> bool | None:
     return False
 
 
+def vigencia_pares(pares: list[dict], timeout: float | None = None) -> dict[int, dict] | None:
+    """Resuelve contradicciones entre pares de recuerdos: ¿cuál está vigente?
+
+    Cada par trae idx, a_id, a_texto, a_fecha, b_id, b_texto, b_fecha. Un solo
+    POST batch con un Choice por par (A / B / ambos / ninguno). El estado manda:
+    el juez ve SOLO los dos recuerdos y sus fechas, sin la consulta original.
+
+    Returns: {idx: {"choice", "confidence", "probabilities"}} o None si falla.
+    """
+    if not pares:
+        return {}
+    bloques = []
+    preguntas: dict = {}
+    for p in pares:
+        i = p["idx"]
+        bloques.append(
+            f"PAR {i} — RECUERDO A (#{p['a_id']}, {p.get('a_fecha') or 'sin fecha'}):\n"
+            f"{(p.get('a_texto') or '')[:700]}\n\n"
+            f"PAR {i} — RECUERDO B (#{p['b_id']}, {p.get('b_fecha') or 'sin fecha'}):\n"
+            f"{(p.get('b_texto') or '')[:700]}"
+        )
+        preguntas[f"p{i}"] = {
+            "type": "choice",
+            "instructions": (
+                "Los dos recuerdos se contradicen sobre el mismo tema. Según el "
+                "contenido y las fechas, ¿cuál es la información vigente y correcta hoy? "
+                "A si A reemplaza o corrige a B; B si B reemplaza o corrige a A; "
+                "ambos si son complementarios y los dos siguen válidos; "
+                "ninguno si no se puede determinar."
+            ),
+            "criteria": {
+                "A": "El recuerdo A es el vigente y correcto",
+                "B": "El recuerdo B es el vigente y correcto",
+                "ambos": "Ambos son válidos porque describen aspectos complementarios",
+                "ninguno": "No se puede determinar cuál está vigente",
+            },
+        }
+    answers = ask("\n\n".join(bloques), preguntas, timeout=timeout)
+    if answers is None:
+        return None
+    out: dict[int, dict] = {}
+    for p in pares:
+        i = int(p["idx"])
+        ans = answers.get(f"p{i}") or {}
+        choice = ans.get("choice")
+        if choice not in ("A", "B", "ambos", "ninguno"):
+            choice = None
+        probs = ans.get("probabilities") or {}
+        conf = ans.get("confidence")
+        if choice and isinstance(probs, dict) and isinstance(probs.get(choice), (int, float)):
+            conf = probs[choice]
+        out[i] = {
+            "choice": choice,
+            "confidence": float(conf) if isinstance(conf, (int, float)) else None,
+            "probabilities": probs if isinstance(probs, dict) else {},
+        }
+    return out
+
+
 def juicio_lote(nuevo: str, candidatos: list[tuple[int, str]], tags: list[str] | None = None) -> dict | None:
     """Juicio semántico unificado en UNA llamada: contradicción + relación + inyección (+ tag).
 
