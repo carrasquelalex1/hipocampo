@@ -215,6 +215,48 @@ def mismo_hecho(a: str, b: str, min_conf: float | None = None) -> bool | None:
     return False
 
 
+def vigencia_pares(pares: list[dict], timeout: float | None = None) -> dict[int, dict] | None:
+    """Fallback Tier 2 de typesafe_client.vigencia_pares (un POST batch).
+
+    Returns: {idx: {"choice": "A"|"B"|"ambos"|"ninguno"|None, "confidence": float|None}}
+             o None si la API falló.
+    """
+    if not pares:
+        return {}
+    inputs = []
+    for p in pares:
+        inputs.append(
+            f"PAR — RECUERDO A (#{p['a_id']}, {p.get('a_fecha') or 'sin fecha'}):\n"
+            f"{(p.get('a_texto') or '')[:700]}\n\n"
+            f"PAR — RECUERDO B (#{p['b_id']}, {p.get('b_fecha') or 'sin fecha'}):\n"
+            f"{(p.get('b_texto') or '')[:700]}"
+        )
+    results = _post(
+        inputs,
+        ["A", "B", "ambos", "ninguno"],
+        "Los dos recuerdos se contradicen sobre el mismo tema. Según el contenido "
+        "y las fechas, ¿cuál es la información vigente y correcta hoy? Elige A si "
+        "A reemplaza o corrige a B; B si B reemplaza o corrige a A; ambos si son "
+        "complementarios y los dos siguen válidos; ninguno si no se puede determinar.",
+        timeout=timeout,
+    )
+    if results is None or len(results) != len(pares):
+        return None
+    out: dict[int, dict] = {}
+    for p, res in zip(pares, results):
+        if not isinstance(res, dict):
+            continue
+        choice = res.get("label")
+        if choice not in ("A", "B", "ambos", "ninguno"):
+            choice = None
+        conf = _score_of(res, choice) if choice else None
+        out[int(p["idx"])] = {
+            "choice": choice,
+            "confidence": float(conf) if isinstance(conf, (int, float)) else None,
+        }
+    return out
+
+
 def relevancia_batch(query: str, items: list[tuple[int, str]], timeout: float | None = None) -> dict[int, float] | None:
     """P(relevante) por fragmento: ¿responde a la consulta? Un solo POST."""
     if not items:

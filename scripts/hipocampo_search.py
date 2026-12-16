@@ -1866,6 +1866,9 @@ def formatear_resultados(resultados, query):
         aviso = _aviso_inyeccion(r)
         if aviso:
             lines.append(aviso)
+        if r.get("corrige_a"):
+            olds = ", ".join(f"#{x}" for x in r["corrige_a"])
+            lines.append(f"      🔁 VIGENTE: corrige/supera a {olds}")
         texto = r["contenido"]
         if len(texto) > 8000:
             texto = texto[:7997] + "..."
@@ -1958,6 +1961,7 @@ def search_with_stats(
             snippet_chars=snippet_chars,
             include_scores=include_scores,
             explain=explain,
+            superseded=meta.get("superseded"),
         )
     elif format == "json":
         text = formatear_json(
@@ -1967,6 +1971,7 @@ def search_with_stats(
             total=meta.get("total"),
             offset=offset,
             snippet_chars=snippet_chars,
+            superseded=meta.get("superseded"),
         )
     else:
         text = formatear_resultados(resultados, query)
@@ -1981,6 +1986,7 @@ def search_with_stats(
         "pending": meta.get("pending", 0),
         "rerank_applied": meta.get("rerank_applied", False),
         "rerank_mode": meta.get("rerank_mode"),
+        "superseded": meta.get("superseded", []),
     }
     return text, stats
 
@@ -2468,6 +2474,287 @@ def _deduplicar_resultados(resultados):
     return salida
 
 
+# ── Resolución de contradicciones en la búsqueda (regla 2026-12-15) ──────────
+# Cuando una búsqueda trae a la vez un recuerdo viejo y el que lo contradice
+# (enlace 'contradicts' en memory_links), se analiza el par y se conserva SOLO
+# el vigente. Decisión: juez TypeSafe→classifier (Choice A/B/ambos/ninguno,
+# conf-gated) y fallback determinista por fecha/id + marcas "[SUPERADA por #N]".
+# Advisory-first: si algo falla o hay ciclo, no se elimina nada.
+
+_CONTRADICCIONES_CACHE: dict = {}
+_CONTRADICCIONES_CACHE_TTL = float(os.environ.get("HIPOCAMPO_CONTRADICCIONES_CACHE_TTL", "300"))
+
+
+def _resolver_contradicciones_activo() -> bool:
+    v = str(os.environ.get("HIPOCAMPO_RESOLVER_CONTRADICCIONES", "1")).strip().lower()
+    return v not in {"0", "false", "no", "off", "disabled"}
+
+
+def _contradicciones_cache_get(key):
+    item = _CONTRADICCIONES_CACHE.get(key)
+    if not item:
+        return None
+    ts, val = item
+    if time.monotonic() - ts > _CONTRADICCIONES_CACHE_TTL:
+        _CONTRADICCIONES_CACHE.pop(key, None)
+        return None
+    return val
+
+
+def _contradicciones_cache_put(key, val):
+    if len(_CONTRADICCIONES_CACHE) > 512:
+        _CONTRADICCIONES_CACHE.clear()
+    _CONTRADICCIONES_CACHE[key] = (time.monotonic(), val)
+
+
+def _clave_par_contradiccion(ra, rb):
+    import hashlib
+
+    def _txt(r):
+        return str(r.get("summary") or r.get("contenido") or "")[:300]
+
+    h = hashlib.sha256((_txt(ra) + "\x00" + _txt(rb)).encode("utf-8", errors="replace")).hexdigest()[:16]
+    return (str(ra.get("id")), str(rb.get("id")), h)
+
+
+def _fecha_resultado(r) -> str:
+    meta = r.get("metadatos") or {}
+    return str(meta.get("date") or r.get("created_at") or "")
+
+
+def _marca_superada_por(contenido: str):
+    """Si el texto declara '[SUPERADA por #N]' devuelve N (id que la reemplaza)."""
+    m = re.search(r"SUPERAD[OA]\s+por\s+#(\d+)", contenido or "", re.IGNORECASE)
+    return int(m.group(1)) if m else None
+
+
+def _ganador_heuristico(r_a, r_b) -> int | None:
+    """Heurística determinista cuando no hay veredicto del juez.
+
+    Respeta la marca explícita «SUPERADA por #N»; si no, gana la fecha más
+    reciente y, en empate, el id mayor (las correcciones se guardan después).
+    """
+    ida, idb = _id_mv_numerico(r_a), _id_mv_numerico(r_b)
+    sup_a = _marca_superada_por(str(r_a.get("contenido") or ""))
+    sup_b = _marca_superada_por(str(r_b.get("contenido") or ""))
+    if sup_a == idb:
+        return idb
+    if sup_b == ida:
+        return ida
+    fa, fb = _fecha_resultado(r_a), _fecha_resultado(r_b)
+    if fa and fb and fa != fb:
+        return ida if fa > fb else idb
+    if ida is None or idb is None:
+        return ida or idb
+    return ida if ida > idb else idb
+
+
+def _pares_contradictorios(cur, resultados, max_revisar=50):
+    """Pares (a, b, peso) con enlace 'contradicts' cuyos dos ids están en resultados."""
+    ids = []
+    for r in resultados[:max_revisar]:
+        n = _id_mv_numerico(r)
+        if n is not None and n not in ids:
+            ids.append(n)
+    if len(ids) < 2:
+        return []
+    id_set = set(ids)
+    try:
+        cur.execute(
+            """SELECT source_id, target_id, weight FROM memory_links
+               WHERE relation_type = 'contradicts'
+                 AND source_id = ANY(%s::text[]) AND target_id = ANY(%s::text[])""",
+            ([str(i) for i in ids], [str(i) for i in ids]),
+        )
+        filas = cur.fetchall() or []
+    except Exception:
+        return []
+    pares = []
+    vistos = set()
+    for src, tgt, w in filas:
+        try:
+            a, b = int(src), int(tgt)
+        except (TypeError, ValueError):
+            continue
+        if a not in id_set or b not in id_set or a == b:
+            continue
+        key = tuple(sorted((a, b)))
+        if key in vistos:
+            continue
+        vistos.add(key)
+        pares.append((a, b, float(w or 0)))
+    return pares
+
+
+def _juicio_vigencia_pares(pares, timeout_s=None):
+    """Pregunta al juez (TypeSafe→classifier) cuál de cada par está vigente.
+
+    Returns {idx: {"choice", "confidence"}} o None si ningún juez respondió.
+    """
+    if not pares:
+        return {}
+    try:
+        import typesafe_client as ts
+
+        ts_on = ts.enabled()
+    except Exception:
+        ts = None
+        ts_on = False
+    try:
+        import classifier_client as cl
+
+        cl_on = cl.enabled()
+    except Exception:
+        cl = None
+        cl_on = False
+    if not ts_on and not cl_on:
+        return None
+    kwargs = {"timeout": timeout_s} if timeout_s is not None else {}
+    if ts_on:
+        try:
+            res = ts.vigencia_pares(pares, **kwargs)
+            if res is not None:
+                return res
+        except Exception:
+            pass
+    if cl_on:
+        try:
+            return cl.vigencia_pares(pares, **kwargs)
+        except Exception:
+            return None
+    return None
+
+
+def _resolver_contradicciones(resultados, cur, _meta=None, max_revisar=50, timeout_s=None):
+    """Conserva solo el recuerdo vigente cuando la búsqueda trae el par contradictorio."""
+    if not resultados or not _resolver_contradicciones_activo():
+        return resultados
+    pares = _pares_contradictorios(cur, resultados, max_revisar=max_revisar)
+    if not pares:
+        return resultados
+    por_id = {}
+    for r in resultados:
+        n = _id_mv_numerico(r)
+        if n is not None and n not in por_id:
+            por_id[n] = r
+    pares = [(a, b, w) for a, b, w in pares if a in por_id and b in por_id]
+    if not pares:
+        return resultados
+
+    # 1) Verdicto del juez, cacheado por (ids, textos)
+    decisiones = {}
+    pendientes = []
+    for i, (a, b, _w) in enumerate(pares):
+        key = _clave_par_contradiccion(por_id[a], por_id[b])
+        cached = _contradicciones_cache_get(key)
+        if cached is not None:
+            decisiones[(a, b)] = cached
+        else:
+            pendientes.append((i, a, b, key))
+    if pendientes:
+        try:
+            min_conf = float(os.environ.get("HIPOCAMPO_CONTRADICCIONES_MIN_CONF", "0.6"))
+        except ValueError:
+            min_conf = 0.6
+        payload = []
+        for i, a, b, _key in pendientes:
+            ra, rb = por_id[a], por_id[b]
+            payload.append(
+                {
+                    "idx": i,
+                    "a_id": a,
+                    "a_texto": str(ra.get("summary") or ra.get("contenido") or ""),
+                    "a_fecha": _fecha_resultado(ra),
+                    "b_id": b,
+                    "b_texto": str(rb.get("summary") or rb.get("contenido") or ""),
+                    "b_fecha": _fecha_resultado(rb),
+                }
+            )
+        if timeout_s is None:
+            try:
+                timeout_s = float(os.environ.get("HIPOCAMPO_CONTRADICCIONES_TIMEOUT", "2.5"))
+            except ValueError:
+                timeout_s = 2.5
+        res = None
+        try:
+            res = _juicio_vigencia_pares(payload, timeout_s=timeout_s)
+        except Exception:
+            res = None
+        for i, a, b, key in pendientes:
+            d = (res or {}).get(i) or {}
+            choice = d.get("choice")
+            conf = d.get("confidence")
+            if choice in ("A", "B", "ambos", "ninguno") and isinstance(conf, (int, float)) and conf >= min_conf:
+                val = {"choice": choice, "confidence": float(conf), "via": "juez"}
+            else:
+                val = {"choice": None, "confidence": conf, "via": "heuristica"}
+            _contradicciones_cache_put(key, val)
+            decisiones[(a, b)] = val
+
+    # 2) Aplicar: ganador/perdedor por par
+    perdedores = {}
+    ambos = []
+    resueltas = []
+    for a, b, w in pares:
+        d = decisiones.get((a, b)) or {}
+        choice = d.get("choice")
+        via = d.get("via") or "heuristica"
+        if choice == "ambos":
+            ambos.append([a, b])
+            continue
+        if choice == "A":
+            ganador, perdedor = a, b
+        elif choice == "B":
+            ganador, perdedor = b, a
+        else:
+            ganador = _ganador_heuristico(por_id[a], por_id[b])
+            perdedor = b if ganador == a else a
+        if ganador is None or perdedor is None or ganador == perdedor:
+            continue
+        perdedores[perdedor] = ganador
+        resueltas.append({"ganador": ganador, "perdedor": perdedor, "via": via, "peso": round(w, 3)})
+
+    if not perdedores:
+        if _meta is not None and ambos:
+            _meta["contradicciones_ambas"] = ambos
+        return resultados
+
+    # 3) Cadenas old→mid→new: el ganador definitivo es el que no pierde con nadie.
+    definitivo = {}
+    for x in perdedores:
+        y = perdedores[x]
+        vistos = {x}
+        while y in perdedores:
+            if y in vistos:  # ciclo: no eliminar nada
+                _meta and _meta.update({"contradicciones_resueltas": resueltas, "contradicciones_ciclo": True})
+                return resultados
+            vistos.add(y)
+            y = perdedores[y]
+        definitivo[x] = y
+
+    # 4) Filtrar perdedores y anotar quién corrige a quién
+    salida = []
+    for r in resultados:
+        n = _id_mv_numerico(r)
+        if n is not None and n in definitivo:
+            continue
+        if n is not None:
+            olds = sorted(x for x, y in definitivo.items() if y == n)
+            if olds:
+                r["corrige_a"] = olds
+                motivos = r.setdefault("match_reason", [])
+                if "vigente (resuelve contradicción)" not in motivos:
+                    motivos.append("vigente (resuelve contradicción)")
+        salida.append(r)
+
+    if _meta is not None:
+        _meta["superseded"] = [{"omitido": x, "vigente": definitivo[x]} for x in sorted(definitivo)]
+        _meta["contradicciones_resueltas"] = resueltas
+        if ambos:
+            _meta["contradicciones_ambas"] = ambos
+    return salida
+
+
 def _penalizar_codigo_indexado(resultados, filtros):
     """Atenúa fragmentos de código indexado en búsquedas generales.
 
@@ -2604,6 +2891,7 @@ def formatear_compacto(
     snippet_chars=300,
     include_scores=False,
     explain=False,
+    superseded=None,
 ):
     """Salida legible por defecto: poco texto, relevancia y motivo."""
     total = len(resultados) if total is None else int(total)
@@ -2637,6 +2925,9 @@ def formatear_compacto(
         if snippet:
             lineas.append(f"   {snippet}")
         lineas.append(f"   ↳ {', '.join(_motivos_resultado(r))}")
+        if r.get("corrige_a"):
+            olds = ", ".join(f"#{x}" for x in r["corrige_a"])
+            lineas.append(f"   ↳ vigente: corrige/supera a {olds}")
         if explain:
             lineas.append(
                 "   ↳ canales: "
@@ -2645,18 +2936,25 @@ def formatear_compacto(
             )
         lineas.append("")
 
+    if superseded:
+        pares_txt = ", ".join(f"#{s['omitido']}→#{s['vigente']}" for s in superseded)
+        lineas.append(
+            f"   ♻️ {len(superseded)} recuerdo(s) desactualizado(s) omitido(s) por contradicción: {pares_txt}."
+        )
+
     mostrando_fin = offset + len(resultados)
     if total > mostrando_fin or offset:
         lineas.append(f"   Mostrando {offset + 1}-{mostrando_fin} de {total}. Siguiente: offset={mostrando_fin}.")
     return "\n".join(lineas).rstrip()
 
 
-def formatear_json(resultados, query, filtros=None, total=None, offset=0, snippet_chars=300):
+def formatear_json(resultados, query, filtros=None, total=None, offset=0, snippet_chars=300, superseded=None):
     payload = {
         "query": query,
         "filters": filtros or {},
         "total": len(resultados) if total is None else int(total),
         "offset": int(offset),
+        "superseded": superseded or [],
         "results": [],
     }
     for r in resultados:
@@ -2680,6 +2978,7 @@ def formatear_json(resultados, query, filtros=None, total=None, offset=0, snippe
                 "channels": r.get("channels"),
                 "passage_score": r.get("passage_score"),
                 "rel_typesafe": r.get("rel_typesafe"),
+                "supersedes": r.get("corrige_a") or [],
             }
         )
     return json.dumps(payload, ensure_ascii=False, indent=2, default=str)
@@ -2887,6 +3186,15 @@ def bire_search(
             filtrados.sort(key=lambda r: (r.get("method") == "expansion_por_tags", -r.get("score", 0)))
         if _meta is not None:
             _meta["rerank_mode"] = mode
+
+        # Regla 2026-12-15: si la búsqueda trae juntos un recuerdo viejo y el
+        # que lo contradice, analizarlos y conservar solo el vigente. No aplica
+        # a consultas deterministas por ids explícitos.
+        if q and not filtros.get("ids"):
+            try:
+                filtrados = _resolver_contradicciones(filtrados, cur, _meta=_meta)
+            except Exception:
+                pass
 
         total = len(filtrados)
         if k is not None:
