@@ -50,6 +50,13 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Shell syntax & lint
+        run: |
+          bash -n install.sh uninstall.sh start.sh
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S error install.sh uninstall.sh start.sh
+          fi
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
