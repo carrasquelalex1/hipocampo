@@ -20,16 +20,18 @@ die()         { echo -e "${COLOR_RED}[ERROR]${COLOR_RESET} $1" >&2; exit 1; }
 KEEP_DB=false
 PURGE_DB=false
 ASSUME_YES=false
+POSITIONAL_DIR=""
 for arg in "$@"; do
     case "$arg" in
         --keep-db)  KEEP_DB=true ;;
         --purge-db) PURGE_DB=true ;;
         -y)         ASSUME_YES=true ;;
-        *) die "Opción desconocida: $arg (usa --keep-db, --purge-db, -y)" ;;
+        -*) die "Opción desconocida: $arg (usa --keep-db, --purge-db, -y)" ;;
+        *) POSITIONAL_DIR="$arg" ;;
     esac
 done
 
-INSTALL_DIR="${1:-}"
+INSTALL_DIR="$POSITIONAL_DIR"
 # Detectar install dir: argumento posicional heredado o heurística
 if [[ -z "$INSTALL_DIR" ]]; then
     for cand in "$HOME/.local/share/hipocampo" "$HOME/hipocampo" "$HOME/.hipocampo/repo"; do
@@ -57,7 +59,7 @@ fi
 echo "🧠 Desinstalando Hipocampo ($INSTALL_DIR)"
 
 # ─── 1. Servicios systemd ─────────────────────────────────────────────────────
-for unit in hipocampo-mcp.service hipocampo-maintenance.timer hipocampo-maintenance.service; do
+for unit in hipocampo-mcp.service hipocampo-maintenance.timer hipocampo-maintenance.service hipocampo-review.timer hipocampo-review.service; do
     if systemctl --user list-unit-files "$unit" &>/dev/null && systemctl --user is-enabled "$unit" &>/dev/null; then
         systemctl --user disable --now "$unit" 2>/dev/null || true
         log_success "Servicio $unit detenido y deshabilitado"

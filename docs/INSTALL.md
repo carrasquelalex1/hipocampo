@@ -27,28 +27,28 @@ actualiza el repo y regenera configs sin borrar tus recuerdos.
 | Disco | 5 GB libres | 8 GB |
 | SO | Ubuntu 22.04+ / Debian 12+ / Fedora 39+ / Arch / macOS (Homebrew) / Windows vía WSL2 | Ubuntu LTS |
 
-Se necesita `sudo` para instalar PostgreSQL y pgvector.
+Se necesita `sudo` para instalar PostgreSQL y pgvector (si se ejecuta como root, no hace falta `sudo`).
 
 ## Qué hace el instalador (8 fases)
 
 1. **Diagnóstico** — detecta distro, gestor de paquetes (apt/dnf/pacman/brew), RAM y disco; instala `curl`, `git`, `python3`, `python3-venv`.
 2. **PostgreSQL + pgvector** — instala el repo oficial PGDG si hace falta, o compila pgvector desde fuente como fallback.
 3. **Base de datos** — crea rol `hipocampo_user` con contraseña aleatoria (o reutiliza la del `.env` si ya existe), BD `hipocampo_db`, y aplica `scripts/setup_database.sql`: todas las tablas con `IF NOT EXISTS`, índices HNSW/GIN, y **ownership completo al usuario del MCP** (evita el bug histórico de `query_stats`).
-4. **Embeddings** — Modo A (default): instala Ollama y descarga `qwen3-embedding:0.6b` (1024d, ~600 MB, 100% local). Modo B (`--embed-api`): cualquier endpoint OpenAI-compatible (NVIDIA NIM, OpenAI...).
-5. **Python** — clona el repo a `~/.local/share/hipocampo`, crea `.venv` aislado e instala `requirements.txt`.
+4. **Embeddings** — Modo A (default): instala Ollama y descarga `qwen3-embedding:0.6b` (1024d, ~600 MB, 100% local). Modo B (`--embed-api`): cualquier endpoint OpenAI-compatible (NVIDIA NIM, OpenAI...); pide base URL, modelo y API key (se guarda en `.env` con permisos 600). Re-ejecutar sin flags conserva la configuración existente.
+5. **Python** — clona el repo a `~/.local/share/hipocampo`, crea `.venv` aislado, instala `requirements.txt` y escribe `.env` (permisos 600) preservando claves no gestionadas del `.env` previo. Después ejecuta la migración `trade_knowledge`.
 6. **Clientes MCP** — registra Hipocampo automáticamente en los clientes detectados: **OpenCode** (remote HTTP), **Claude Desktop**, **Gemini CLI/Antigravity**, **Cursor**, **VS Code**, **Windsurf**. Con `--no-clients` se omite.
-7. **Servicio + mantenimiento** — crea `hipocampo-mcp.service` (systemd user, puerto 8001 o el siguiente libre) y el **timer semanal** `hipocampo-maintenance.timer` (domingo 03:00, `Persistent=true` = catch-up si la PC estaba apagada).
+7. **Servicio + mantenimiento** — crea `hipocampo-mcp.service` (systemd user, puerto 8001 o el siguiente libre; en re-ejecuciones reutiliza el puerto del servicio existente), el **timer semanal** `hipocampo-maintenance.timer` (domingo 03:00, `Persistent=true`) y el de revisión `hipocampo-review.timer` (cada 72h). Intenta `loginctl enable-linger` para sobrevivir al cierre de sesión; si `systemd --user` no está disponible, avisa y deja el comando de arranque manual.
 8. **Autodiagnóstico** — health check HTTP, save de prueba, búsqueda semántica de prueba y limpieza del registro de prueba. Muestra el resumen final.
 
 ## Opciones
 
 ```text
 --unattended      Sin preguntas (defaults: Ollama, ~/.local/share/hipocampo)
---embed-api       Embeddings por API externa en vez de Ollama local
+--embed-api       Embeddings por API externa (pide base URL, modelo y API key)
 --install-dir DIR Ruta de instalación (default ~/.local/share/hipocampo)
 --db-user USER    Rol PostgreSQL (default hipocampo_user)
 --no-clients      No registrar clientes MCP
---no-timer        No instalar el timer de mantenimiento
+--no-timer        No instalar los timers de mantenimiento ni de revisión
 --no-ollama       No instalar Ollama (útil si ya está o se usa --embed-api)
 ```
 
