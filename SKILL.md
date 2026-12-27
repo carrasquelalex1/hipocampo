@@ -16,9 +16,9 @@ MCP Server live: `https://alexbell1-hipocampo-mcp.hf.space/mcp` (Streamable HTTP
 
 ```
 hipocampo_db (PostgreSQL 17 + pgvector + pg_trgm + memory_links)
-├── 🧠 memoria_vectorial (~830 registros, embedding 1024d)
-│   └── contenido, metadatos (jsonb), embedding HNSW (cosine), code_snippet
-├── 🤖 memory_items (~250 registros, embedding 1024d)
+├── 🧠 memoria_vectorial (embedding 1024d)
+│   └── contenido, metadatos (jsonb), embedding HNSW (cosine), code_snippet, summary
+├── 🤖 memory_items (embedding 1024d)
 │   └── memory_type (profile|event|decision), summary, extra, categories
 ├── 🔗 memory_links — grafo dirigido entre recuerdos (source → target, tipo, peso)
 ├── 🏷️ memory_categories
@@ -27,31 +27,37 @@ hipocampo_db (PostgreSQL 17 + pgvector + pg_trgm + memory_links)
 └── 📎 watches — webhooks para eventos de memoria
 ```
 
-Embeddings: **1024d** (Ollama `qwen3-embedding:0.6b` local por defecto; NVIDIA NIM como fallback).
+Embeddings: **1024d** (Ollama `qwen3-embedding:0.6b` local por defecto; cualquier endpoint OpenAI-compatible vía `EMBED_BASE_URL` / `EMBED_MODEL`).
 
 ---
 
-## 🔍 Fase 1: Pre-actuación — Buscar con SSC v4.0
+## 🔍 Fase 1: Pre-actuación — Buscar (BIRE híbrido)
 
-Usar las tools MCP `search_hipocampo()` o `quick_hipocampo_search()`:
+Usar las tools MCP `search_hipocampo()` o `quick_hipocampo_search()`. Para un recuerdo exacto, usar `get_hipocampo(id)`.
 
-### Pipeline SSC (4 fases, escala progresiva)
+### Pipeline real (estructurado + léxico + vector)
 ```
-Fase 1 TAG ROUTER  → clasifica consulta (perfil/técnico/mixto), pesos dinámicos
-Fase 2 PGVECTOR    → top-20 semántico en AMBAS tablas ← 70%+ confianza: para aquí
-Fase 3 TRIGRAM     → expande con GIN si confianza < 70%
-Fase 4 ILIKE       → full scan solo si confianza < 40%
+1. ESTRUCTURADO → filtros deterministas: code/categories/nivel/memory_type/ids/fecha
+                  (sintaxis: code:, category:, nivel:, type:, id:/#N, after:/before:/since:)
+2. LÉXICO       → GIN/tsvector (español) sobre contenido + summary + chunks (rescate por chunks)
+3. VECTOR       → embedding de la consulta vs contenido/summary/items (coseno, HNSW)
+4. FUSIÓN       → score = alpha*vec + (1-alpha)*lex (alpha configurable, p. ej. 0.4 vec / 0.6 lex)
+                  + boosts de frase exacta/proximidad; decaimiento temporal por tipo/nivel
+5. RERANK       → rerank="auto"|"always"|"never" (auto solo con top débil/empatado; budget limitado)
+6. CONTRADICCIÓN→ si llegan juntos un recuerdo y su contradictor, se conserva el vigente
 ```
 
-### Decaimiento temporal exponencial
-```math
-score_final = score_bruto × max(0.20, e^{-λ × días})
-```
-- λ = 0.05 configurable en configuración
-- Floor 20%: ningún recuerdo pierde más del 80% de su score por edad
-- Auto-ajuste de thresholds vía `hipocampo_tune()`
+- `format`: `compact` (default) | `full` | `json`. `rerank`: `auto` | `always` | `never`.
+- `embeddings_pendientes=0` no garantiza buen ranking: los canales léxico/estructurado también cuentan.
+- No usar `ILIKE '%...%' LIMIT 20` directo como mecanismo principal.
 
-NO usar `ILIKE '%...%' LIMIT 20` directamente.
+### Reglas de uso del retrieval (operativas)
+1. **El ancla estructural manda cuando hay identificador.** Si conoces `code`, ID o fecha, filtra primero (`code:`, `id`/`#N`, `get_hipocampo`, `created_after/before`). Es determinista y barato; no “confirmes” un ID con semántica.
+2. **El vector propone candidatos, no la verdad.** Los embeddings de modelos pequeños comprimen distancias: una similitud coseno de rango medio (p. ej. ~0,40–0,65) es ambigua, no evidencia. Confirma con léxico/summary/chunk, con filtros o leyendo el contenido.
+3. **Presupuesta latencia y costo.** En conversación: `rerank="auto"`. En bucles/lotes o cuando importa la latencia: `rerank="never"` + filtros estructurados. `always` solo con presupuesto explícito. No lances búsquedas vectoriales en bucles cerrados ni justo tras actualizar un documento grande.
+4. **Un embedding por pregunta; reutiliza lo ya traído.** Agrupa preguntas atómicas en una sola llamada de juicio; no re-embebas la misma consulta para “afinar” el wording. Prefiere mejorar el estado/filtros.
+5. **El rerank solo reordena el top-K que ve.** Si el recuerdo correcto no entró al top-K (`rerank_top_k`), cambia de canal, añade un ancla o pagina (`offset`); subir presupuesto de rerank no rescata lo que no entró.
+6. **No maquilles una limitación del modelo.** No reescribas memorias ni el eval para ocultar un fallo del embedding; registra la limitación y usa anclas. `embeddings_pendientes=0` no implica buen ranking; ante resultados raros, audita contenido + `hipocampo_health`/logs del barredor.
 
 ---
 
@@ -60,8 +66,9 @@ NO usar `ILIKE '%...%' LIMIT 20` directamente.
 ### Búsqueda y Recuperación
 | Tool | Descripción |
 |---|---|
-| `search_hipocampo(query, session_id)` | Búsqueda semántica + léxica híbrida con BIRE + SSC |
-| `quick_hipocampo_search(query, session_id)` | Alias corto de search_hipocampo |
+| `search_hipocampo(query, code/categories/nivel/ids/fecha..., rerank, format, offset)` | Búsqueda híbrida (estructurado + léxico GIN/tsvector + vector) con fusión, rerank opcional y resolución de contradicciones |
+| `quick_hipocampo_search(...)` | Alias corto de search_hipocampo |
+| `get_hipocampo(id, format)` | Recupera una memoria exacta por ID (`#N` / `vN` / `vmi...`) sin ranking |
 | `preload_context(project_path, k)` | Extrae keywords del path, busca y comprime contexto relevante del proyecto |
 | `compress_hipocampo(query, k, method, budget_ratio)` | Compresión híbrida (extractiva + LLM) de memorias; auto-estima tokens según budget |
 
@@ -325,9 +332,9 @@ journalctl --user -u hipocampo-mcp.service -n 50
 
 1. **Familia** → `memory_type='profile'`, categoría `relationships`. NUNCA `event`.
 2. **Auto-tagging** obligatorio en todo `memory_items` nuevo.
-3. **SSC preferido sobre ILIKE** para búsquedas. No usar psql ILIKE directo.
+3. **Usar búsqueda híbrida y filtros estructurados**; no usar ILIKE directo como mecanismo principal.
 4. **memory_items** es solo lectura vía MCP (no inserts directos).
-5. **PostgreSQL** usa socket Unix (`/var/run/postgresql`), usuario `alex`, sin contraseña.
+5. **PostgreSQL** se configura vía `.env`/`DB_*` (socket Unix o TCP según entorno).
 6. **Embeddings**: 1024d vía Ollama local (por defecto) o NVIDIA NIM.
 7. **API Keys**: `NVIDIA_API_KEY` solo si se usa NIM; con Ollama local no hace falta.
 8. **Dedup automático**: al guardar, si existe recuerdo con similitud >0.9 se bloquea (excepto con `force=True`).
@@ -414,9 +421,9 @@ MCP Server live: `https://alexbell1-hipocampo-mcp.hf.space/mcp` (Streamable HTTP
 
 ```
 hipocampo_db (PostgreSQL 17 + pgvector + pg_trgm + memory_links)
-├── 🧠 memoria_vectorial (~830 records, 1024d embedding)
-│   └── content, metadata (jsonb), HNSW embedding (cosine), code_snippet
-├── 🤖 memory_items (~250 records, 1024d embedding)
+├── 🧠 memoria_vectorial (1024d embedding)
+│   └── content, metadata (jsonb), HNSW embedding (cosine), code_snippet, summary
+├── 🤖 memory_items (1024d embedding)
 │   └── memory_type (profile|event|decision), summary, extra, categories
 ├── 🔗 memory_links — directed graph between memories (source → target, type, weight)
 ├── 🏷️ memory_categories
@@ -425,31 +432,37 @@ hipocampo_db (PostgreSQL 17 + pgvector + pg_trgm + memory_links)
 └── 📎 watches — webhooks for memory events
 ```
 
-Embeddings: **1024d** (Ollama `qwen3-embedding:0.6b` local por defecto; NVIDIA NIM como fallback).
+Embeddings: **1024d** (Ollama `qwen3-embedding:0.6b` local by default; any OpenAI-compatible endpoint via `EMBED_BASE_URL` / `EMBED_MODEL`).
 
 ---
 
-## 🔍 Phase 1: Pre-action — Search with SSC v4.0
+## 🔍 Phase 1: Pre-action — Search (BIRE hybrid)
 
-Use MCP tools `search_hipocampo()` or `quick_hipocampo_search()`:
+Use MCP tools `search_hipocampo()` or `quick_hipocampo_search()`. For an exact memory, use `get_hipocampo(id)`.
 
-### SSC Pipeline (4 phases, progressive scale)
+### Actual pipeline (structured + lexical + vector)
 ```
-Phase 1 TAG ROUTER  → classify query (profile/technical/mixed), dynamic weights
-Phase 2 PGVECTOR    → top-20 semantic in BOTH tables ← 70%+ confidence: stop here
-Phase 3 TRIGRAM     → expand with GIN if confidence < 70%
-Phase 4 ILIKE       → full scan only if confidence < 40%
+1. STRUCTURED → deterministic filters: code/categories/nivel/memory_type/ids/date
+                (syntax: code:, category:, nivel:, type:, id:/#N, after:/before:/since:)
+2. LEXICAL    → GIN/tsvector (Spanish) over content + summary + chunks (chunk rescue)
+3. VECTOR     → query embedding vs content/summary/item embeddings (cosine, HNSW)
+4. FUSION     → score = alpha*vec + (1-alpha)*lex (configurable alpha, e.g. 0.4 vec / 0.6 lex)
+                + exact-phrase/proximity boosts; time decay by type/level
+5. RERANK     → rerank="auto"|"always"|"never" (auto only on weak/tied top; bounded budget)
+6. CONTRADICTION → when a memory and its contradictor both surface, keep the current one
 ```
 
-### Exponential time decay
-```math
-final_score = raw_score × max(0.20, e^{-λ × days})
-```
-- λ = 0.05 configurable
-- Floor 20%: no memory loses more than 80% of its score due to age
-- Auto-adjust thresholds via `hipocampo_tune()`
+- `format`: `compact` (default) | `full` | `json`. `rerank`: `auto` | `always` | `never`.
+- `embeddings_pendientes=0` does not guarantee good ranking: lexical/structured channels also matter.
+- Do not use raw `ILIKE '%...%' LIMIT 20` as the main retrieval mechanism.
 
-DO NOT use `ILIKE '%...%' LIMIT 20` directly.
+### Retrieval usage rules (operational)
+1. **Structural anchor wins when you have an identifier.** If you know `code`, ID, or date, filter first (`code:`, `id`/`#N`, `get_hipocampo`, `created_after/before`). It is deterministic and cheap; do not “confirm” an ID with semantic search.
+2. **Vector proposes candidates, not truth.** Small embedding models compress distances: a mid-range cosine similarity (e.g. ~0.40–0.65) is ambiguous, not evidence. Confirm with lexical/summary/chunk evidence, filters, or by reading the content.
+3. **Budget latency and cost.** Interactive use: `rerank="auto"`. Loops/batches or latency-sensitive paths: `rerank="never"` + structural filters. `always` only with an explicit budget. Do not fire vector searches in tight loops or right after updating a large document.
+4. **One embedding per question; reuse what was already retrieved.** Batch atomic judgement questions into one call; do not re-embed the same query to “tune” wording. Improve state/filters instead.
+5. **Rerank only reorders the top-K it sees.** If the right memory never entered the top-K (`rerank_top_k`), change channel, add an anchor, or paginate (`offset`); raising rerank budget cannot rescue what never entered.
+6. **Do not paper over a model limitation.** Do not rewrite memories or the eval to hide an embedding miss; record the limitation and use anchors. `embeddings_pendientes=0` does not imply good ranking; when results look wrong, audit content + `hipocampo_health`/sweeper logs before blaming scoring.
 
 ---
 
@@ -458,8 +471,9 @@ DO NOT use `ILIKE '%...%' LIMIT 20` directly.
 ### Search & Retrieval
 | Tool | Description |
 |---|---|
-| `search_hipocampo(query, session_id)` | Hybrid semantic + lexical search with BIRE + SSC |
-| `quick_hipocampo_search(query, session_id)` | Short alias for search_hipocampo |
+| `search_hipocampo(query, code/categories/nivel/ids/date..., rerank, format, offset)` | Hybrid search (structured + lexical GIN/tsvector + vector) with fusion, optional rerank and contradiction resolution |
+| `quick_hipocampo_search(...)` | Short alias for search_hipocampo |
+| `get_hipocampo(id, format)` | Fetch an exact memory by ID (`#N` / `vN` / `vmi...`) with no ranking |
 | `preload_context(project_path, k)` | Extract keywords from path, search and compress relevant project context |
 | `compress_hipocampo(query, k, method, budget_ratio)` | Hybrid compression (extractive + LLM) of memories; auto-estimates tokens based on budget |
 
@@ -723,9 +737,9 @@ journalctl --user -u hipocampo-mcp.service -n 50
 
 1. **Family** → `memory_type='profile'`, category `relationships`. NEVER `event`.
 2. **Auto-tagging** mandatory for all new `memory_items`.
-3. **SSC preferred over ILIKE** for searches. Do not use raw psql ILIKE.
+3. **Use hybrid search and structural filters**; do not use raw ILIKE as the main retrieval mechanism.
 4. **memory_items** is read-only via MCP (no direct inserts).
-5. **PostgreSQL** uses Unix socket (`/var/run/postgresql`), user `alex`, no password.
+5. **PostgreSQL** is configured via `.env`/`DB_*` (Unix socket or TCP depending on environment).
 6. **Embeddings**: 1024d via Ollama local (default) or NVIDIA NIM.
 7. **API Keys**: `NVIDIA_API_KEY` only if using NIM; not needed with local Ollama.
 8. **Auto-dedup**: when saving, if a memory with similarity >0.9 exists, it's blocked (except with `force=True`).

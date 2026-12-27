@@ -483,7 +483,7 @@ Hipocampo includes a fully functional **FastMCP** server, allowing LLM agents to
 ### Available MCP Tools (40 tools)
 
 **Memory Operations:**
-* `search_hipocampo(query="", code="", categories=None, nivel="", memory_type="", ids=None, created_after="", created_before="", include_pending=True, rerank="auto", rerank_top_k=8, rerank_budget_ms=800, k=5, offset=0, format="compact", snippet_chars=300, include_scores=False, explain=False)`: Structured + semantic search. Accepts `code:`/`category:`/`id:`/`after:` syntax, exact filters, pagination, compact/full/json output and `rerank="auto"|"always"|"never"`. See [docs/MCP_SEARCH_FASES_1_3_20261020.md](docs/MCP_SEARCH_FASES_1_3_20261020.md).
+* `search_hipocampo(query="", code="", categories=None, nivel="", memory_type="", ids=None, created_after="", created_before="", include_pending=True, rerank="auto", rerank_top_k=8, rerank_budget_ms=800, k=5, offset=0, format="compact", snippet_chars=300, include_scores=False, explain=False)`: Structured + semantic search. Accepts `code:`/`category:`/`id:`/`after:` syntax, exact filters, pagination, compact/full/json output and `rerank="auto"|"always"|"never"`. See [docs/MCP_SEARCH_FASES_1_3_20261020.md](docs/MCP_SEARCH_FASES_1_3_20261020.md). Operational usage rules (anchor before cosine, rerank budget, top-K limits): [docs/search-usage-rules.md](docs/search-usage-rules.md).
 * `quick_hipocampo_search(...)`: Shorthand alias for rapid queries (same arguments).
 * `get_hipocampo(id, format="compact")`: Deterministic retrieval by `4039`, `#4039`, `v4039` or `vmi<uuid>` without ranking.
 * `preload_context(project_path, k=8, rerank=False)`: Extract keywords from project path, search relevant memories, return compressed summary. Ideal for session initialization.
@@ -1220,7 +1220,7 @@ python3 scripts/hipocampo_mcp_server.py --sse 8001    # legacy (deprecado)
 ### Herramientas MCP Disponibles (40 herramientas)
 
 **Operaciones de Memoria:**
-* `search_hipocampo(query="", code="", categories=None, nivel="", memory_type="", ids=None, created_after="", created_before="", include_pending=True, rerank="auto", rerank_top_k=8, rerank_budget_ms=800, k=5, offset=0, format="compact", snippet_chars=300, include_scores=False, explain=False)`: Búsqueda estructurada + semántica. Acepta sintaxis `code:`/`category:`/`id:`/`after:`, filtros exactos, paginación, salida compact/full/json y `rerank="auto"|"always"|"never"`. Ver [docs/MCP_SEARCH_FASES_1_3_20261020.md](docs/MCP_SEARCH_FASES_1_3_20261020.md).
+* `search_hipocampo(query="", code="", categories=None, nivel="", memory_type="", ids=None, created_after="", created_before="", include_pending=True, rerank="auto", rerank_top_k=8, rerank_budget_ms=800, k=5, offset=0, format="compact", snippet_chars=300, include_scores=False, explain=False)`: Búsqueda estructurada + semántica. Acepta sintaxis `code:`/`category:`/`id:`/`after:`, filtros exactos, paginación, salida compact/full/json y `rerank="auto"|"always"|"never"`. Ver [docs/MCP_SEARCH_FASES_1_3_20261020.md](docs/MCP_SEARCH_FASES_1_3_20261020.md). Reglas operativas de uso (ancla antes que coseno, presupuesto de rerank, límite top-K): [docs/search-usage-rules.md](docs/search-usage-rules.md).
 * `quick_hipocampo_search(...)`: Alias rápido (mismos argumentos).
 * `get_hipocampo(id, format="compact")`: Recuperación determinista por `4039`, `#4039`, `v4039` o `vmi<uuid>` sin ranking.
 * `preload_context(project_path, k=8, rerank=False)`: Extrae keywords del proyecto, busca memorias relevantes y devuelve un resumen comprimido. Ideal para inicio de sesión.
